@@ -13,7 +13,10 @@ class Settings(BaseSettings):
     AUTH_RATE_LIMIT: int = 200  # login/register attempts per 15 min per IP (generous; E2E-safe)
     AUTH_RATE_WINDOW_SECONDS: int = 900
     # Commercial: bootstrap admin emails (comma-separated). Empty = no admins.
-    ADMIN_EMAILS: str = "ca.admin@example.com,admin@taxshield.internal"
+    # SECURITY: never ship a default admin email - registration is open, so a
+    # hardcoded default would let anyone who registers that address (or any
+    # guessable default) become platform admin. Set explicitly per deployment.
+    ADMIN_EMAILS: str = ""
     # Password policy
     MIN_PASSWORD_LEN: int = 8
     # Pilot environment & backup seal
@@ -35,3 +38,36 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+# ---------------------------------------------------------------------------
+# Production secret guard (fail closed).
+# The dev-default SECRET_KEY is public (it ships in this repo). If a deployment
+# marks APP_ENV/ENV=production but leaves the default (or a short) SECRET_KEY,
+# anyone could forge JWTs. Refuse to start - same philosophy as vault_crypto.
+# ---------------------------------------------------------------------------
+_INSECURE_DEFAULT_SECRET_KEYS = {
+    "",
+    "dev-secret-key-change-in-production",
+    "your-secret-key-change-in-production",
+    "REPLACE_WITH_HIGH_ENTROPY_64_CHAR_HEX_SECRET",
+}
+
+
+def _is_production_env() -> bool:
+    import os
+
+    return (os.environ.get("APP_ENV") or os.environ.get("ENV") or "").strip().lower() == "production"
+
+
+def enforce_production_secret(s) -> None:
+    if not _is_production_env():
+        return
+    key = (getattr(s, "SECRET_KEY", "") or "").strip()
+    if key in _INSECURE_DEFAULT_SECRET_KEYS or len(key) < 32:
+        raise RuntimeError(
+            "SECRET_KEY must be a secure random value of at least 32 characters in production; "
+            "the development default is public and must never be used with live data."
+        )
+
+
+enforce_production_secret(settings)

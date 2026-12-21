@@ -40,7 +40,7 @@ COLLECTIONS = [
     "compliance_rules", "communication_logs", "communication_preferences",
     "statutory_exports", "dsc_vault", "mca_entities", "mca_filings",
     "advance_tax_schedules", "doc_extractions", "engagement_letters",
-    "portal_comments",
+    "portal_comments", "portal_uploads", "delivered_reports",
 ]
 
 

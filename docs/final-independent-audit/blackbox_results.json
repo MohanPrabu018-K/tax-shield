@@ -1,0 +1,146 @@
+{
+  "results": [
+    {
+      "probe": "unauth /practice/pro/vault",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "unauth /practice/pro/mca/entities",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "unauth /practice/pro/advance-tax/schedules",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "unauth /practice/pro/doc-intel",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "unauth /practice/pro/portal/dashboard",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "unauth /practice/statutory/history",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "unauth /practice/notices/dashboard",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "unauth /admin/users",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "unauth /practice/clients",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "expired JWT rejected",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "wrong-key JWT rejected",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "alg=none JWT rejected",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "probe": "default admin email is NOT admin",
+      "ok": true,
+      "detail": "403 {\"detail\":\"Admin only\"}"
+    },
+    {
+      "probe": "A creates client",
+      "ok": true,
+      "detail": "{\"name\":\"Probe Apex Pvt Ltd\",\"client_code\":\"CLT-CA8D19\",\"entity_type\":\"proprietorship\",\"pan\":\"AABCA1234F\",\"tan\":\"\",\"gstin\":\"\",\"cin_llpin\":\"\",\"email\":\"cfo-70389d"
+    },
+    {
+      "probe": "A creates invoice",
+      "ok": true,
+      "detail": "{\"user_id\":\"6b292fdc7a91637aeee7dc16\",\"kind\":\"sale\",\"number\":\"INV-2026-27-0001\",\"customer_id\":null,\"customer_name\":\"Probe Customer\",\"date\":\"2026-12-21T13:55:58."
+    },
+    {
+      "probe": "A uploads document",
+      "ok": true,
+      "detail": "{\"document_type\":\"other\",\"filename\":null,\"file_name\":\"probe.txt\",\"upload_date\":\"2026-12-21T13:56:00.249746\",\"verification_status\":\"complete\",\"related_transaction_id\":null,\"financial_year\":\"2025-26\",\"f"
+    },
+    {
+      "probe": "A creates notice",
+      "ok": true,
+      "detail": "201 {\"client_id\":\"6b292fec7a91637aeee7dc24\",\"branch_id\":null,\"domain\":\"GST\",\"section\":\"\",\"reference_number\":\"PROBE-70389d\",\"issuing_authority\":\"GST Officer\",\"assess"
+    },
+    {
+      "probe": "A creates vault entry",
+      "ok": true,
+      "detail": "200 {\"organization_id\":\"6b292fec7a91637aeee7dc21\",\"user_id\":\"6b292fdc7a91637aeee7dc16\",\"client_id\":\"6b292fec7a91637aeee7dc24\",\"label\":\"Probe DSC\",\"holder_name\":null"
+    },
+    {
+      "probe": "vault create does not leak secret",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "probe": "B cannot fetch A's client360",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "probe": "B cannot fetch A's invoice",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "probe": "B cannot download A's document",
+      "ok": true,
+      "detail": "404"
+    },
+    {
+      "probe": "B cannot fetch A's notice",
+      "ok": true,
+      "detail": "403"
+    },
+    {
+      "probe": "B cannot reveal A's vault secret",
+      "ok": true,
+      "detail": "403"
+    },
+    {
+      "probe": "B reveal leaks nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "probe": "B vault list has no A entries",
+      "ok": true,
+      "detail": "{\"items\":[],\"count\":0}"
+    },
+    {
+      "probe": "A creates advance-tax schedule",
+      "ok": true,
+      "detail": "200 {\"organization_id\":\"6b292fec7a91637aeee7dc21\",\"user_id\":\"6b292fdc7a91637aeee7dc16\",\"client_id\":\"6b292fec7a91637aeee7dc24\",\"financial_year\":\"2026-27\",\"regime\":\"s"
+    },
+    {
+      "probe": "B advance-tax list isolated",
+      "ok": true,
+      "detail": "{\"items\":[],\"count\":0}"
+    }
+  ],
+  "passed": 28,
+  "total": 28
+}
