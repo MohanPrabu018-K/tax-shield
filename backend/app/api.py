@@ -1,17 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Body, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request
 from typing import List, Optional
 from datetime import datetime
 from bson import ObjectId
 import csv
 import io
 
-from app.auth import get_current_active_user, create_access_token
+from app.auth import get_current_active_user
 from app.database import get_database
 from app.models import (
     User, UserCreate, Token, Transaction, TransactionCreate,
     Investment, InvestmentCreate, Deduction, DeductionCreate,
-    Document, DocumentCreate, Obligation, Deadline, Scenario, ScenarioCreate,
+    Document, Obligation, Deadline, Scenario, ScenarioCreate,
     DashboardSummary, TaxReadinessScore, IncomeCategory, ExpenseCategory,
     TransactionType, VerificationStatus, RiskLevel, ObligationStatus,
     InvestmentType, TaxPayment, TaxPaymentCreate, AISRecord, AISRecordCreate,
@@ -32,7 +31,6 @@ from app.rbac import (
 from app.validation import parse_object_id, check_upload, check_non_negative, MAX_CSV_ROWS
 from app.audit import log_event
 from app import feature_flags
-from app.tax_periods import normalize_regime
 
 router = APIRouter()
 
@@ -424,7 +422,6 @@ async def upload_document(
         )
         raise HTTPException(status_code=403, detail="Forbidden: role lacks restricted document permission")
     content = await file.read()
-    from app.config import settings as _cfg
     from app.commerce import check_limit as _check_docs
 
     await _check_docs(database, current_user.id, "documents", organization_id=ctx.organization_id)
@@ -647,7 +644,7 @@ async def update_obligation_status(
     existing = await database.obligations.find_one({"_id": oid, "user_id": current_user.id})
     if not existing:
         raise HTTPException(status_code=404, detail="Obligation not found")
-    result = await database.obligations.update_one(
+    await database.obligations.update_one(
         {"_id": oid, "user_id": current_user.id},
         {"$set": {"status": status, "updated_at": datetime.utcnow()}}
     )
@@ -1109,7 +1106,6 @@ async def chat_voice_synthesize(
 
 @router.get("/chat/context")
 async def chat_context(current_user: User = Depends(get_current_active_user)):
-    database = await get_database()
     return {"profile": {"email": current_user.email, "name": current_user.name,
                         "financial_year": current_user.financial_year, "tax_jurisdiction": current_user.tax_jurisdiction,
                         "employment_type": current_user.employment_type,

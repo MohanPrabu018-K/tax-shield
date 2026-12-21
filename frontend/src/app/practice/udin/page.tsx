@@ -9,14 +9,7 @@ import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { PageLoading } from '@/components/ui/State';
-import {
-  ShieldCheck,
-  Plus,
-  CheckCircle2,
-  AlertCircle,
-  ExternalLink,
-  FileText,
-} from 'lucide-react';
+import { Plus, AlertCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function UDINTrackerPage() {

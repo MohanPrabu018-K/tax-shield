@@ -15,7 +15,6 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
 
@@ -53,35 +52,8 @@ async def _require_statutory_plan(
     return await dep(request=request, current_user=current_user)
 
 
-def _org_match(organization_id: Any) -> dict[str, Any]:
-    raw_str = str(organization_id)
-    vals: list[Any] = [raw_str]
-    if ObjectId.is_valid(raw_str):
-        vals.append(ObjectId(raw_str))
-    return {"$in": vals}
-
-
-def _serialize(doc: Any) -> Any:
-    if isinstance(doc, list):
-        return [_serialize(x) for x in doc]
-    if isinstance(doc, dict):
-        out: dict[str, Any] = {}
-        for k, v in doc.items():
-            if isinstance(v, ObjectId):
-                v = str(v)
-            elif isinstance(v, datetime):
-                v = v.isoformat()
-            elif isinstance(v, (list, dict)):
-                v = _serialize(v)
-            out[k] = v
-        if "_id" in doc and "id" not in out:
-            out["id"] = str(doc["_id"])
-        return out
-    if isinstance(doc, ObjectId):
-        return str(doc)
-    if isinstance(doc, datetime):
-        return doc.isoformat()
-    return doc
+from app.api_helpers import org_match as _org_match
+from app.api_helpers import serialize as _serialize
 
 
 def _required_domain_perm(export_type: str) -> str:

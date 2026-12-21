@@ -7,22 +7,8 @@ import { api } from '@/lib/api';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { PageLoading, ErrorState } from '@/components/ui/State';
-import {
-  Users,
-  AlertTriangle,
-  Clock,
-  CheckCircle2,
-  FileText,
-  DollarSign,
-  Briefcase,
-  ArrowRight,
-  RefreshCw,
-  Send,
-  ShieldCheck,
-  TrendingUp,
-  Scale,
-} from 'lucide-react';
+import { PageLoading } from '@/components/ui/State';
+import { Users, AlertTriangle, Clock, FileText, DollarSign, ArrowRight, RefreshCw, ShieldCheck, Scale } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function PracticeDashboardPage() {

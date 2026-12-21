@@ -3,7 +3,7 @@
 Parses backend AST + scans the tree for: unauthenticated routes, tenant-filter
 gaps, secrets, dangerous sinks, permissive CORS, missing validation. Live
 dynamic tests (rate-limit firing, IDOR over HTTP, upload fuzzing) are encoded
-in docs/PENTEST_PLAN.md for a staged host; what is statically provable runs here.
+in SECURITY_AND_OPERATIONS.md for a staged host; what is statically provable runs here.
 """
 import ast
 import re

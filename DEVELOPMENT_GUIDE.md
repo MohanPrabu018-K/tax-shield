@@ -1,0 +1,113 @@
+# Development Guide — TaxShield Professional
+
+## Setup instructions
+
+Prerequisites: Python 3.11+, Node 18+, MongoDB reachable at `MONGODB_URL` (default `mongodb://localhost:27017`). Docker Compose is the fastest path (`docker compose up --build`); native Windows flows are scripted (`setup-windows.ps1`, `run-backend.ps1`, `run-frontend.ps1`).
+
+```powershell
+# Backend
+cd backend
+pip install -r requirements.txt
+Copy-Item .env.example .env        # then set real secrets
+python -m uvicorn app.main:app --port 8000
+
+# Frontend (separate terminal)
+cd frontend
+npm install
+Copy-Item .env.example .env.local
+npm run dev                        # http://localhost:3000
+```
+
+Local dev defaults come from `backend/.env.example` / `frontend/.env.example`. **Never commit `.env` files** (gitignored); production refuses insecure secret defaults (see SECURITY_AND_OPERATIONS.md).
+
+## Dependencies
+
+- **Python** (`backend/requirements.txt`, pinned): FastAPI/Starlette, Motor/PyMongo, Pydantic v2 (+settings, email-validator for `EmailStr`), python-jose[cryptography], bcrypt, python-multipart, PyOTP + qrcode (MFA), cryptography (vault Fernet), openpyxl/pypdf (migration + PDF text), httpx. Test-only: pytest, pytest-asyncio, mongomock-motor, faker-free synthetic fixtures. Recently upgraded after `pip-audit` findings — see SECURITY_AND_OPERATIONS.md for residuals (starlette advisories pending a FastAPI upgrade pass; python-jose/ecdsa advisories with no fix version at audit time).
+- **Node** (`frontend/package.json` + lockfile): Next.js/React, axios, lucide-react, recharts, react-hot-toast, clsx + tailwind-merge. Dev: TypeScript, Tailwind/PostCSS, ESLint, Playwright. Unused packages found in cleanup (date-fns, mongodb-memory-server, faker, passlib) were removed.
+- Reference datasets live in `datasets/` (tax-rule and compliance CSVs used by engines/tests) — preserve.
+
+## Development commands
+
+| Task | Command |
+|---|---|
+| Backend dev server | `cd backend && python -m uvicorn app.main:app --reload --port 8000` |
+| Frontend dev server | `cd frontend && npm run dev` |
+| Type-check | `cd frontend && npx tsc --noEmit` |
+| Production build | `cd frontend && npm run build && npm run start` |
+| Docker (dev) | `docker compose up --build` |
+| Docker (prod-style) | `docker compose -f docker-compose.prod.yml up -d --build` |
+
+## Backend testing
+
+```powershell
+cd backend
+python -m pytest tests/ -q
+```
+
+- **Offline suites** (majority): mongomock-motor doubles — no services required. Covers RBAC/tenant isolation, notices, compliance, Tally round-trip, migration, comms, statutory exports, pro modules (vault/MCA/advance-tax/doc-intel/portal), personas (12), security hardening.
+- **Live suites** (`test_live_*`, `test_mfa`, `test_pilot_cohort`, persona journeys): require the backend on `http://127.0.0.1:8000` with a reachable MongoDB. For admin-journey tests, provision the server explicitly, e.g. `ADMIN_EMAILS=ca.admin@example.com` (this is configuration, not a shipped default). `backend/scripts/live_test_server.py` is the historical launcher for this mode.
+- Tests must never contact real clients, send real messages (mock providers), or touch production data — synthetic users only.
+
+## Frontend testing
+
+```powershell
+cd frontend
+npx tsc --noEmit
+npm run build
+npx playwright test                  # tests/*.spec.ts — desktop + mobile projects; needs :8000 backend (webServer starts the frontend)
+python ../scripts/e2e_pro_personas.py  # Python live browser E2E — needs backend :8000 + built frontend :3000
+python ../scripts/audit_blackbox.py    # black-box auth/tenant probes — needs backend on AUDIT_API (default :8001) + isolated DB
+```
+
+## Code conventions
+
+- **Backend:** routers stay thin (auth → plan gate → permission → ACL → domain call → audit). Domain logic lives in non-router modules; no LLM in calculations. Shared router helpers come from `app/api_helpers.py`. Keep `pyflakes` clean (`python -m pyflakes app/`).
+- **Frontend:** per-domain API modules in `src/lib/api/` import the shared client from `http.ts` — do not duplicate axios instances/interceptors. Shared UI primitives in `src/components/ui/`.
+- **Determinism:** statutory/financial maths changes require authoritative evidence + fixture tests; never weaken assertions to go green.
+- **Security:** every sensitive route needs backend authorization (plan + permission + client ACL) and an audit event; secrets never logged; uploaded files validated (`check_upload`).
+
+## Folder structure
+
+```
+backend/app/        FastAPI routers (*_api.py) + domain engines + shared helpers
+backend/scripts/    backup/restore, secret scan, seed/demo + verification harnesses
+backend/tests/      pytest suites (offline + live)
+frontend/src/app/   Next.js pages (practice desks, accounting, portal, admin, legal)
+frontend/src/lib/   api clients (+http.ts shared factory), auth context, workspace
+frontend/src/components/  layout + UI primitives + charts
+frontend/tests/     Playwright specs
+datasets/           Tax/compliance reference CSVs
+scripts/            Audit + E2E harnesses
+docs are consolidated into the five root Markdown files (2026 cleanup)
+```
+
+## Contribution workflow
+
+1. Branch from `feat/taxshield-professional` (or the current integration branch); never commit to `main` directly for feature work.
+2. Keep changes scoped; add/extend tests with every behaviour change (backend authorization + tests are mandatory for new features).
+3. Run the full validation matrix below before requesting review.
+
+## Git workflow
+
+- Normal pushes only (no force-push, no history rewrite). Push the feature branch; open PRs against `main`/`release/*` as appropriate.
+- Review `git diff` for secrets before committing (`.env` files are gitignored; run `backend/scripts/scan_secrets.py`).
+- Meaningful commit messages (`feat:`, `fix:`, `security:`, `chore:` …).
+- Before release: full pytest + tsc + build + Playwright; backup/restore rehearsal on an isolated DB.
+
+---
+
+## Appendix — Repository cleanup summary (2026)
+
+Consolidated 202 Markdown files into the five canonical root documents (this file set), preserving unresolved issues/limitations in PRODUCT_DOCUMENTATION.md and SECURITY_AND_OPERATIONS.md. Removed obsolete report-generator scripts (`scripts/gen_*`, `backend/scripts/make_reports.py`), tracked generated evidence JSONs, and the tracked `frontend/tsconfig.tsbuildinfo`. Consolidated duplicated frontend API-client boilerplate into `src/lib/api/http.ts` and duplicated backend router helpers into `app/api_helpers.py`; removed unused imports (pyflakes-clean backend, tsc-verified frontend) and unused dependencies (`faker`, `passlib`, `date-fns`, `mongodb-memory-server`).
+
+| Metric | Before | After |
+|---|---:|---:|
+| Tracked files | 510 | 301 |
+| Folders | 104 | 97 |
+| Python files | 107 | 108 (+shared helpers module) |
+| TS/TSX files | 116 | 117 (+shared http client) |
+| Total source LOC | 62,261 | 61,939 |
+| Markdown files | 202 | **5** |
+| Test files | 37 | 37 (none removed) |
+
+Validation after cleanup (same commit): **212 pytest passed**, Python Playwright E2E **23/23**, `tsc --noEmit` PASS, production build PASS, black-box probes PASS. The Node Playwright specs (`frontend/tests/*.spec.ts`) show pre-existing failures that reproduce identically on the pre-cleanup baseline (`fb4a243`) — spec/app drift unrelated to this cleanup; tracked in SECURITY_AND_OPERATIONS.md limitations.

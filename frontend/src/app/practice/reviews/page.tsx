@@ -7,15 +7,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { PageLoading } from '@/components/ui/State';
-import {
-  ShieldCheck,
-  CheckCircle2,
-  AlertTriangle,
-  RotateCcw,
-  UserCheck,
-  FileText,
-  Clock,
-} from 'lucide-react';
+import { ShieldCheck, CheckCircle2, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function MakerCheckerReviewQueuePage() {

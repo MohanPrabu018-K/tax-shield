@@ -16,7 +16,7 @@ Deterministic, side-effect-free helpers only. No AI/LLM anywhere:
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any, Optional
 
 # ---------------------------------------------------------------------------

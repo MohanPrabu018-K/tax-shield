@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { PageLoading, EmptyState, ErrorState } from '@/components/ui/State';
+import { PageLoading, EmptyState } from '@/components/ui/State';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import { Badge } from '@/components/ui/Badge';
 import toast from 'react-hot-toast';

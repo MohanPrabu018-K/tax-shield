@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
-import { Transaction, TransactionType, IncomeCategory, ExpenseCategory } from '@/types';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
+import { Transaction, TransactionType } from '@/types';
+import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -13,8 +13,8 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { Pager } from '@/components/ui/Pager';
-import { formatCurrency, formatDate, cn } from '@/lib/utils';
-import { Plus, Upload, Download, Filter, Search, Trash2 } from 'lucide-react';
+import { formatCurrency, formatDate } from '@/lib/utils';
+import { Plus, Upload, Download, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function TransactionsPage() {

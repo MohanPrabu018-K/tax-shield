@@ -6,7 +6,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from app.config import settings
 from app.database import get_database
-from app.models import User, UserInDB, TokenData, PyObjectId
+from app.models import UserInDB, TokenData, PyObjectId
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login")
 pwd_context = bcrypt

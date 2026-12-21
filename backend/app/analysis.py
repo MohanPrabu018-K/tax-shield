@@ -1,14 +1,13 @@
-from datetime import datetime, timedelta
-from typing import List, Dict, Optional, Tuple
+from datetime import datetime
+from typing import List, Dict, Tuple
 from app.models import (
-    Transaction, Obligation, ObligationType, ObligationStatus, RiskLevel,
-    Document, VerificationStatus, Deadline, DeadlineBase,
-    IncomeCategory, ExpenseCategory, InvestmentType, TransactionType,
+    Transaction, Obligation, ObligationType, RiskLevel,
+    Document, VerificationStatus, Deadline,
+    IncomeCategory, ExpenseCategory, TransactionType,
     TaxReadinessScore, DashboardSummary, DocumentType
 )
 from app.database import get_database
 from bson import ObjectId
-from app.models import PyObjectId
 
 
 class TaxAnalysisEngine:
@@ -317,8 +316,7 @@ class TaxAnalysisEngine:
         
         deductions_with_docs = len([d for d in deductions if str(d.get("verification_status") if isinstance(d, dict) else getattr(d, "verification_status", "")) in (VerificationStatus.COMPLETE.value, str(VerificationStatus.COMPLETE))])
         total_deductions = len(deductions)
-        deduction_score = (deductions_with_docs / total_deductions * 100) if total_deductions > 0 else 100
-        
+            
         D = document_score
         C = categorization_score
         R = 100 - (high_risk_obligations * 15 + medium_risk_obligations * 7.5)
@@ -386,8 +384,7 @@ class TaxAnalysisEngine:
                           documents: List[Document], deadlines: List[Deadline], tax_paid: float = 0,
                           regime: str = "old", recon: dict = None) -> DashboardSummary:
         income_transactions = [t for t in transactions if t.transaction_type == TransactionType.INCOME]
-        expense_transactions = [t for t in transactions if t.transaction_type == TransactionType.EXPENSE]
-        
+            
         total_income = sum(t.amount for t in income_transactions)
         total_deductions = sum(float(d.get("amount", 0) if isinstance(d, dict) else getattr(d, "amount", 0)) for d in deductions if str(d.get("verification_status") if isinstance(d, dict) else getattr(d, "verification_status", "")) in (VerificationStatus.COMPLETE.value, str(VerificationStatus.COMPLETE)))
         taxable_income = max(0, total_income - total_deductions)

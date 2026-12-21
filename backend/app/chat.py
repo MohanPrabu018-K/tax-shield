@@ -6,8 +6,7 @@ Pipeline: language detection (en/ta/hi + code-mix) -> intent classification
 """
 import re
 from datetime import datetime
-from typing import Dict, List, Optional
-from bson import ObjectId
+from typing import Dict, List
 
 TAMIL_RE = re.compile(r'[\u0B80-\u0BFF]')
 DEVA_RE = re.compile(r'[\u0900-\u097F]')
@@ -129,7 +128,6 @@ def inr(n) -> str:
 # ---- templated responses (simple language, same-language rule) ----
 def tr(key: str, lang: str, **kw) -> str:
     b = base_lang(lang)
-    mix = lang in ("ta-mix", "hi-mix")
     T = {
         "readiness": {
             "en": "Your Tax Readiness Score is {score}/100. Main reasons: {reasons} Your first priority: {first}",

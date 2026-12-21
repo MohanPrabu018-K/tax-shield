@@ -4,15 +4,15 @@ import { useEffect, useState } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
-import { Document, DocumentType, VerificationStatus } from '@/types';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
+import { Document, DocumentType } from '@/types';
+import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
-import { formatDate, formatCurrency, getVerificationStatusColor, cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils';
 import { Upload, FileText, Eye, Download, Trash2, CheckCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 

@@ -76,8 +76,7 @@ def _merge_filter(base: dict, extra: Optional[dict] = None, extra2: Optional[dic
     return {"$and": parts}
 
 
-def _rid(request: Request) -> Optional[str]:
-    return getattr(getattr(request, "state", None), "request_id", None)
+from app.api_helpers import request_id as _rid
 
 
 def doc(d: dict) -> dict:

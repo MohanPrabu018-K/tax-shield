@@ -11,7 +11,7 @@ Provides:
 from datetime import datetime, timezone
 from typing import Optional
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.audit import log_event
@@ -51,8 +51,7 @@ class DisableMFARequest(BaseModel):
     recovery_code: Optional[str] = None
 
 
-def _rid(request: Request) -> Optional[str]:
-    return getattr(getattr(request, "state", None), "request_id", None)
+from app.api_helpers import request_id as _rid
 
 
 @router.get("/status")

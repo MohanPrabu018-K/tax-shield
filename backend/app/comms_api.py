@@ -49,12 +49,7 @@ async def _require_comms_plan(
     return await dep(request=request, current_user=current_user)
 
 
-def _org_match(organization_id: Any) -> dict[str, Any]:
-    raw_str = str(organization_id)
-    vals: list[Any] = [raw_str]
-    if ObjectId.is_valid(raw_str):
-        vals.append(ObjectId(raw_str))
-    return {"$in": vals}
+from app.api_helpers import org_match as _org_match
 
 
 def _allowed_clients_set(ctx: TenantContext) -> Optional[set[str]]:

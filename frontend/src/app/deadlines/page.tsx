@@ -5,12 +5,12 @@ import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
 import { Deadline } from '@/types';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
+import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
-import { formatDate, getDaysUntil, cn } from '@/lib/utils';
-import { Calendar, CheckCircle, AlertCircle, Clock, Filter } from 'lucide-react';
+import { formatDate, getDaysUntil } from '@/lib/utils';
+import { Calendar, CheckCircle, AlertCircle, Clock } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function DeadlinesPage() {

@@ -5,7 +5,7 @@ All endpoints enforce user authentication, tenant boundary scoping,
 audit logging, and deterministic calculations.
 """
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -17,20 +17,17 @@ from app.rbac import (
     TenantContext,
     check_client_access,
     enforce_maker_checker,
-    get_tenant_context,
     record_access_log,
     require_permission,
 )
 from app.validation import parse_object_id
 from app.audit import log_event
-from app import feature_flags as FF
 from app import practice as P
 
 router = APIRouter()
 
 
-def _rid(request: Request) -> Optional[str]:
-    return getattr(getattr(request, "state", None), "request_id", None)
+from app.api_helpers import request_id as _rid
 
 
 def _tenant_query(ctx: TenantContext, current_user: User) -> dict:

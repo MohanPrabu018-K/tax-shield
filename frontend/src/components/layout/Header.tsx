@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Menu, Bell, Search, User, LogOut, LayoutDashboard, CreditCard, FolderOpen, ShieldCheck, CalendarCheck, LineChart, BarChart3, Settings, MessageCircle } from 'lucide-react';
+import { Menu, Bell, Search, User, LogOut, LayoutDashboard, CreditCard, FolderOpen, ShieldCheck, CalendarCheck, BarChart3, Settings, MessageCircle } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 

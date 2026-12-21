@@ -5,7 +5,6 @@ verification workflow. OCR/text-extraction is a declared hook for local tools
 (Tesseract/PyMuPDF) — no fake extraction: when no text layer is readable the
 result says so instead of guessing.
 """
-import re
 
 KEYWORDS = {
     "invoice": ["invoice", "bill no", "inv-"],

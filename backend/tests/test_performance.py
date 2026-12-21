@@ -1,7 +1,7 @@
 """P14.3 performance/load benchmarks — in-process, deterministic, no server.
 
 Thresholds are generous (slow shared runners); they catch regressions
-(10x blowups), not rank hardware. Live API load plan: docs/LOAD_TEST_PLAN.md.
+(10x blowups), not rank hardware. Live API load plans: see DEVELOPMENT_GUIDE.md.
 """
 import sys
 import time

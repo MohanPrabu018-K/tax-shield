@@ -4,7 +4,6 @@ Chart of Accounts + Journals (idempotent) + Ledger + Trial Balance + P&L +
 Balance Sheet + Cash Flow. All money rounded to 2dp. Pure functions take
 plain dicts so they are unit-testable without Mongo.
 """
-from datetime import datetime
 
 ASSET, LIABILITY, EQUITY, INCOME, EXPENSE = "asset", "liability", "equity", "income", "expense"
 

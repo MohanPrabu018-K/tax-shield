@@ -29,7 +29,6 @@ from app.tally_import import (
     export_to_tally_xml,
     get_coa_options,
     import_tally_xml,
-    parse_tally_xml,
     reconcile_tally_vs_books,
 )
 from app.validation import parse_object_id
@@ -45,8 +44,7 @@ _FATAL_XML_ERROR_CODES = {
 }
 
 
-def _rid(request: Request) -> Optional[str]:
-    return getattr(getattr(request, "state", None), "request_id", None)
+from app.api_helpers import request_id as _rid
 
 
 def _serialize(value: Any) -> Any:

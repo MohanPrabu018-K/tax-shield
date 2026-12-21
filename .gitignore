@@ -71,7 +71,11 @@ uploads/
 backups/
 backend/backups/
 
-# Docker
-.docker/*.tsbuildinfo
+# Docker / generated build info
+*.tsbuildinfo
+
+# Generated script evidence outputs (regenerated on run)
+backend/scripts/*_evidence.json
+backend/scripts/demo_data_summary.json
 
 persona_results/

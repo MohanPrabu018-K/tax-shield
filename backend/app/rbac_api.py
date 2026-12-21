@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Optional
 
 from bson import ObjectId
@@ -28,7 +28,6 @@ from app.rbac import (
     TenantContext,
     get_tenant_context,
     normalize_role,
-    record_access_log,
     require_permission,
     resolve_permissions,
 )
@@ -49,8 +48,7 @@ _FALLBACK_SEAT_LIMITS: dict[str, int] = {
 _ENTERPRISE_FEATURES = {"multi_branch", "white_label", "public_api", "webhooks"}
 
 
-def _rid(request: Request) -> Optional[str]:
-    return getattr(getattr(request, "state", None), "request_id", None)
+from app.api_helpers import request_id as _rid
 
 
 def _serialize(doc: Any) -> Any:

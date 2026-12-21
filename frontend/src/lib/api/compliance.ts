@@ -1,42 +1,8 @@
-import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
+import { createApiClient, normalize } from './http';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
-
-function normalize<T>(value: T): T {
-  if (Array.isArray(value)) return value.map(normalize) as unknown as T;
-  if (value && typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(obj)) out[k] = normalize(v);
-    if (typeof out._id === 'string' && typeof out.id !== 'string') out.id = out._id;
-    return out as T;
-  }
-  return value;
-}
-
-function createComplianceHttpClient(): AxiosInstance {
-  const client = axios.create({
-    baseURL: API_URL,
-    headers: { 'Content-Type': 'application/json' },
-  });
-
-  client.interceptors.request.use(
-    (config: InternalAxiosRequestConfig) => {
-      if (typeof window !== 'undefined') {
-        const token = localStorage.getItem('token');
-        if (token) {
-          config.headers.Authorization = `Bearer ${token}`;
-        }
-      }
-      return config;
-    },
-    (error) => Promise.reject(error)
-  );
-
-  return client;
-}
-
-const http = createComplianceHttpClient();
+// Compliance pages surface API errors inline (no forced /login redirect),
+// matching this client's original behaviour.
+const http = createApiClient({ redirectOn401: false });
 
 export type ComplianceDomain = 'GST' | 'TDS' | 'ITR' | 'ADVANCE_TAX' | 'ROC' | 'TAX_AUDIT';
 export type RuleValidationStatus = 'DRAFT' | 'TESTED' | 'APPROVED' | 'ACTIVE';

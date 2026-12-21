@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
-from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app import compliance as COMP
@@ -34,31 +33,10 @@ router = APIRouter(prefix="/api/practice/compliance", tags=["Compliance Automati
 _TERMINAL_OR_DONE_STATUSES = {"COMPLETED", "APPROVED", "CANCELLED"}
 
 
-def _rid(request: Request) -> Optional[str]:
-    return getattr(getattr(request, "state", None), "request_id", None)
+from app.api_helpers import request_id as _rid
 
 
-def _serialize(doc: Any) -> Any:
-    if isinstance(doc, list):
-        return [_serialize(x) for x in doc]
-    if isinstance(doc, dict):
-        out: dict[str, Any] = {}
-        for k, v in doc.items():
-            if isinstance(v, ObjectId):
-                v = str(v)
-            elif isinstance(v, datetime):
-                v = v.isoformat()
-            elif isinstance(v, (list, dict)):
-                v = _serialize(v)
-            out[k] = v
-        if "_id" in doc and "id" not in out:
-            out["id"] = str(doc["_id"])
-        return out
-    if isinstance(doc, ObjectId):
-        return str(doc)
-    if isinstance(doc, datetime):
-        return doc.isoformat()
-    return doc
+from app.api_helpers import serialize as _serialize
 
 
 def _require_rule_admin_permission():

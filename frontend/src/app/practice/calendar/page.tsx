@@ -14,17 +14,7 @@ import {
   ComplianceTaskItem,
   RequiredDocumentItem,
 } from '@/lib/api/compliance';
-import {
-  AlertTriangle,
-  Calendar as CalendarIcon,
-  CheckCircle2,
-  Clock,
-  FileCheck2,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
+import { Calendar as CalendarIcon, CheckCircle2, FileCheck2, Plus, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const DOMAIN_OPTIONS: Array<{ value: 'ALL' | ComplianceDomain; label: string }> = [

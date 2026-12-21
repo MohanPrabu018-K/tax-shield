@@ -5,7 +5,7 @@ FY "2024-25" <-> Assessment Year "2025-26".
 Pure functions, no DB, fully deterministic and tested.
 """
 import re
-from datetime import date, datetime
+from datetime import date
 
 _FY_RE = re.compile(r"^(\d{4})-(\d{2})$")
 

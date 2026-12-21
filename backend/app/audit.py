@@ -1,7 +1,7 @@
 """Audit log helper (Phase 1). Best-effort: never breaks the primary write.
 
 Events persisted to `audit_events` collection when Mongo is available.
-See docs/DATA_AUDIT.md and docs/SECURITY.md.
+See SECURITY_AND_OPERATIONS.md.
 """
 from datetime import datetime
 from typing import Any

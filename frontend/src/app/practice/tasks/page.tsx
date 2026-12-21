@@ -3,37 +3,15 @@
 import { useEffect, useState } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { api } from '@/lib/api';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
+import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { PageLoading } from '@/components/ui/State';
-import {
-  ClipboardCheck,
-  Plus,
-  Clock,
-  CheckCircle2,
-  AlertTriangle,
-  ArrowRight,
-  Filter,
-} from 'lucide-react';
+import { Plus, CheckCircle2, Filter } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-const STATUS_OPTIONS = [
-  'NOT_STARTED',
-  'AWAITING_CLIENT',
-  'DOCUMENTS_RECEIVED',
-  'IN_PROGRESS',
-  'PREPARED',
-  'UNDER_REVIEW',
-  'REVIEW_NOTES_RAISED',
-  'REWORK',
-  'APPROVED',
-  'COMPLETED',
-  'ON_HOLD',
-  'CANCELLED',
-];
 
 export default function ProfessionalTasksPage() {
   const [tasks, setTasks] = useState<any[]>([]);

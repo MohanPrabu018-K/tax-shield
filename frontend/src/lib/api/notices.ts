@@ -1,18 +1,4 @@
-import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
-
-function normalize<T>(value: T): T {
-  if (Array.isArray(value)) return value.map(normalize) as unknown as T;
-  if (value && typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(obj)) out[k] = normalize(v);
-    if (typeof out._id === 'string' && typeof out.id !== 'string') out.id = out._id;
-    return out as T;
-  }
-  return value;
-}
+import { apiHttp as client, normalize } from './http';
 
 export type NoticeDomain = 'INCOME_TAX' | 'GST' | 'TDS' | 'ROC' | 'OTHER';
 
@@ -151,32 +137,6 @@ export interface UpdateNoticePayload {
   final_response_ref?: string;
   notes?: string;
 }
-
-const client: AxiosInstance = axios.create({
-  baseURL: API_URL,
-  headers: { 'Content-Type': 'application/json' },
-});
-
-client.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-  }
-  return config;
-});
-
-client.interceptors.response.use(
-  (res) => res,
-  (error) => {
-    if (error.response?.status === 401 && typeof window !== 'undefined') {
-      localStorage.removeItem('token');
-      window.location.href = '/login';
-    }
-    return Promise.reject(error);
-  }
-);
 
 export const noticesApi = {
   async getDashboard(withinDays = 14): Promise<NoticeDashboard> {

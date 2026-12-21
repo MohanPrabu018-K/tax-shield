@@ -1,7 +1,7 @@
 'use client';
 
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { cn } from '@/lib/utils';
+
 
 const COLORS = [
   '#0ea5e9', // primary-500

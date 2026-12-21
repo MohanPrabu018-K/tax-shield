@@ -33,8 +33,7 @@ from app.validation import parse_object_id
 router = APIRouter(prefix="/api/practice/migration", tags=["Client Migration"])
 
 
-def _rid(request: Request) -> Optional[str]:
-    return getattr(getattr(request, "state", None), "request_id", None)
+from app.api_helpers import request_id as _rid
 
 
 def _serialize(value: Any) -> Any:

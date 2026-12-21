@@ -3,7 +3,7 @@
 Rule-based and reproducible. Every score shows factors + basis + period.
 Forecasts are estimates with stated assumptions, never guarantees.
 """
-from datetime import datetime, timedelta
+from datetime import datetime
 
 
 def _r(x) -> float:
@@ -73,8 +73,6 @@ def forecast_cash(opening: float, receivables_30: float, payables_30: float,
 
 def business_health(readiness: int, recon_score: float, overdue: float,
                     missing_docs: int, tax_period: str) -> dict:
-    factors = {"readiness": readiness, "reconciliation": recon_score,
-               "overdue": overdue, "missing_docs": missing_docs}
     score = int(max(0, min(100, 0.5 * readiness + 0.3 * recon_score
                                     - min(overdue / 10000, 20) - min(missing_docs * 2, 20))))
     neg = []

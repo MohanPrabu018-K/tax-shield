@@ -4,13 +4,13 @@ import { useEffect, useState } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
-import { Obligation, ObligationStatus, RiskLevel } from '@/types';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
+import { Obligation, ObligationStatus } from '@/types';
+import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import { Modal } from '@/components/ui/Modal';
-import { formatCurrency, formatDate, getRiskColor, getRiskLabel, getStatusColor, cn } from '@/lib/utils';
+import { formatCurrency, formatDate, getRiskLabel } from '@/lib/utils';
 import { AlertTriangle, CheckCircle, XCircle, Clock, ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 

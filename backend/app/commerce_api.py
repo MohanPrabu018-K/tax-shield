@@ -4,11 +4,10 @@ import time
 from datetime import datetime, timedelta
 from typing import Optional
 
-from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.auth import (get_current_active_user, verify_password, get_password_hash,
-                      token_for_user, create_access_token)
+                      token_for_user)
 from app.database import get_database
 from app.models import User
 from app.pagination import paginate
@@ -33,8 +32,7 @@ def _limit(key: str, ceiling: int = 20, window: int = 900) -> bool:
     return True
 
 
-def _rid(request: Request):
-    return getattr(getattr(request, "state", None), "request_id", None)
+from app.api_helpers import request_id as _rid
 
 
 def _is_admin(user: User) -> bool:
@@ -784,8 +782,6 @@ async def support_list(current_user: User = Depends(get_current_active_user),
 
 @router.get("/support/{tid}")
 async def support_get(tid: str, current_user: User = Depends(get_current_active_user)):
-    from app.pagination import paginate  # noqa
-
     db = await get_database()
     t = await db.support_tickets.find_one(
         {"_id": parse_object_id(tid, "ticket"), "user_id": current_user.id})

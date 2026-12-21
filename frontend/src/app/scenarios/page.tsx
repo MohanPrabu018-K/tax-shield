@@ -13,8 +13,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import { ScenarioComparisonChart } from '@/components/charts/ScenarioComparisonChart';
-import { formatCurrency, getRiskColor, getRiskLabel, cn } from '@/lib/utils';
-import { Plus, GitCompare, Trash2, Edit, CheckCircle, Radio } from 'lucide-react';
+import { formatCurrency, getRiskColor, getRiskLabel } from '@/lib/utils';
+import { Plus, GitCompare, Trash2, Edit } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function ScenariosPage() {

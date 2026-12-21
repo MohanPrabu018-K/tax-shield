@@ -2,7 +2,7 @@
 
 Parameters mirror widely-applicable sections; each record stores section +
 rate + threshold so results stay explainable. Official datasets govern
-production activation (see docs/TAX_DATA_PIPELINE.md).
+production activation (see ARCHITECTURE.md).
 """
 # section: (label, default rate %, threshold Rs, payee types)
 TDS_SECTIONS = {

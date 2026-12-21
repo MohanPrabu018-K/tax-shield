@@ -9,16 +9,7 @@ import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { PageLoading } from '@/components/ui/State';
-import {
-  BookOpen,
-  Plus,
-  CheckCircle2,
-  FileText,
-  ShieldCheck,
-  FolderOpen,
-  Clock,
-  Sparkles,
-} from 'lucide-react';
+import { Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function AuditWorkpapersPage() {

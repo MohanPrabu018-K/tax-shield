@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { DashboardLayout } from '@/components/layout/DashboardLayout';
+
 import { api } from '@/lib/api';
 import { Mic, MicOff, Send, Volume2, VolumeX, RotateCcw, Loader2 } from 'lucide-react';
 

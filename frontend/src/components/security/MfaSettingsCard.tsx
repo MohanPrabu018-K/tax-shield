@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import Image from 'next/image';
-import { ShieldCheck, ShieldAlert, Key, QrCode, Copy, Check, RefreshCw, AlertTriangle, Eye, EyeOff } from 'lucide-react';
+
+import { ShieldCheck, ShieldAlert, Copy, Check, AlertTriangle } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import toast from 'react-hot-toast';
