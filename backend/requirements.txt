@@ -1,5 +1,5 @@
-fastapi==0.115.12
-starlette==0.46.2
+fastapi==0.128.0
+starlette==0.49.1
 # NOTE (Windows): uvicorn[standard] pulls uvloop/httptools which have no
 # Windows wheels and fail to install on native Windows Python.
 # Use plain uvicorn on Windows. In Docker (Linux) the standard extras
@@ -7,12 +7,12 @@ starlette==0.46.2
 uvicorn==0.27.0
 motor==3.7.1
 pymongo==4.20.3
-python-jose[cryptography]==3.5.0
+PyJWT==2.15.1
 # auth.py imports bcrypt directly, so pin it explicitly for Windows wheels.
 bcrypt==4.1.2
 python-multipart==0.0.37
-pydantic==2.5.3
-pydantic-settings==2.1.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
 python-dotenv>=1.1.0
 email-validator==2.1.0.post1
 httpx==0.26.0

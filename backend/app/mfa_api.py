@@ -30,6 +30,7 @@ from app.mfa import (
     verify_totp_code,
     decode_mfa_ticket,
 )
+from app.api_helpers import rate_ok
 from app.models import User, UserInDB
 
 router = APIRouter(prefix="/api/auth/mfa", tags=["mfa"])
@@ -154,6 +155,9 @@ async def mfa_enable(body: EnableMFARequest, request: Request, current_user: Use
 @router.post("/verify")
 async def mfa_verify_login(body: VerifyMFARequest, request: Request):
     """Verify MFA ticket during login using either 6-digit TOTP code or 8-character recovery code."""
+    client_ip = request.client.host if request.client else "na"
+    if not rate_ok(f"mfa-verify:{client_ip}", ceiling=10, window=900):
+        raise HTTPException(status_code=429, detail="Too many MFA verification attempts. Try again later.")
     payload = decode_mfa_ticket(body.mfa_ticket)
     if not payload:
         raise HTTPException(status_code=401, detail="Invalid or expired MFA session ticket. Please sign in again.")

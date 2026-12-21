@@ -62,7 +62,7 @@ def _plan_gate(feature: str):
 
 
 from app.api_helpers import org_match as _org_match
-from app.api_helpers import serialize as _serialize
+from app.api_helpers import rate_ok, serialize as _serialize
 
 
 def _now() -> datetime:
@@ -203,6 +203,8 @@ async def reveal_vault_secret(
 ):
     """One-time authorized reveal. Audited; the secret is never written to any
     log/audit meta. Most DSC entries hold no secret (token-held keys)."""
+    if not rate_ok(f"vault-reveal:{ctx.user_id}", ceiling=10, window=900):
+        raise HTTPException(status_code=429, detail="Too many vault reveals. Try again later.")
     db = await get_database()
     entry = await _load_scoped(db, "dsc_vault", entry_id, ctx, request, current_user)
     if entry.get("status") == "REVOKED":

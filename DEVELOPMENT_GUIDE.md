@@ -22,7 +22,7 @@ Local dev defaults come from `backend/.env.example` / `frontend/.env.example`. *
 
 ## Dependencies
 
-- **Python** (`backend/requirements.txt`, pinned): FastAPI/Starlette, Motor/PyMongo, Pydantic v2 (+settings, email-validator for `EmailStr`), python-jose[cryptography], bcrypt, python-multipart, PyOTP + qrcode (MFA), cryptography (vault Fernet), openpyxl/pypdf (migration + PDF text), httpx. Test-only: pytest, pytest-asyncio, mongomock-motor, faker-free synthetic fixtures. Recently upgraded after `pip-audit` findings — see SECURITY_AND_OPERATIONS.md for residuals (starlette advisories pending a FastAPI upgrade pass; python-jose/ecdsa advisories with no fix version at audit time).
+- **Python** (`backend/requirements.txt`, pinned): FastAPI 0.128/Starlette 0.49.1, Motor/PyMongo, Pydantic v2 (+settings, email-validator for `EmailStr`), PyJWT (HS256; python-jose/ecdsa removed after advisory audit), bcrypt, python-multipart, PyOTP + qrcode (MFA), cryptography (vault Fernet), openpyxl/pypdf (migration + PDF text), httpx. Test-only: pytest, pytest-asyncio, mongomock-motor, synthetic fixtures. See SECURITY_AND_OPERATIONS.md for residuals (starlette 1.x-only advisories pending a compatibility pass).
 - **Node** (`frontend/package.json` + lockfile): Next.js/React, axios, lucide-react, recharts, react-hot-toast, clsx + tailwind-merge. Dev: TypeScript, Tailwind/PostCSS, ESLint, Playwright. Unused packages found in cleanup (date-fns, mongodb-memory-server, faker, passlib) were removed.
 - Reference datasets live in `datasets/` (tax-rule and compliance CSVs used by engines/tests) — preserve.
 
@@ -106,8 +106,10 @@ Consolidated 202 Markdown files into the five canonical root documents (this fil
 | Folders | 104 | 97 |
 | Python files | 107 | 108 (+shared helpers module) |
 | TS/TSX files | 116 | 117 (+shared http client) |
-| Total source LOC | 62,261 | 61,939 |
+| Total source LOC | 62,261 | 62,053 (61,939 at consolidation; lean pass added rate-limiting + tests) |
 | Markdown files | 202 | **5** |
 | Test files | 37 | 37 (none removed) |
 
 Validation after cleanup (same commit): **212 pytest passed**, Python Playwright E2E **23/23**, `tsc --noEmit` PASS, production build PASS, black-box probes PASS. The Node Playwright specs (`frontend/tests/*.spec.ts`) show pre-existing failures that reproduce identically on the pre-cleanup baseline (`fb4a243`) — spec/app drift unrelated to this cleanup; tracked in SECURITY_AND_OPERATIONS.md limitations.
+
+**Lean hardening pass (follow-up commit):** FastAPI 0.128/Starlette 0.49.1 pins; python-jose+ecdsa removed via PyJWT migration (HS256-only); `PyObjectId` JSON-schema hook fixed so OpenAPI generation works on Pydantic 2.14 (regression-tested); in-process rate limiting added for MFA verification, vault reveal and statutory generation. Validation: **215 pytest passed**, Python E2E 23/23, black-box 28/28, `tsc` + production build PASS. Node Playwright dev-mode specs remain flaky/pre-existing (timeouts on dev-server compile; production-build E2E green).

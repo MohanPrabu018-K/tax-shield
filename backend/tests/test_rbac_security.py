@@ -13,7 +13,7 @@ import mongomock
 import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 from mongomock_motor import AsyncMongoMockClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

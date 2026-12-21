@@ -22,7 +22,7 @@ TaxShield Professional is a **Tally companion** (not a Tally replacement) and an
 | Layer | Technology |
 |---|---|
 | Frontend | Next.js (App Router, TypeScript), Tailwind CSS, axios, lucide-react |
-| Backend | FastAPI, Motor/PyMongo, Pydantic v2, bcrypt, python-jose (HS256 JWT), cryptography (Fernet vault) |
+| Backend | FastAPI, Motor/PyMongo, Pydantic v2, bcrypt, PyJWT (HS256), cryptography (Fernet vault) |
 | Database | MongoDB (indexes created at startup in `backend/app/database.py`) |
 | Tests | pytest (+ mongomock-motor offline doubles), Playwright (Node + Python harnesses) |
 

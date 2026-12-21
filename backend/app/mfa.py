@@ -18,7 +18,8 @@ from typing import Optional, Tuple, List
 
 import pyotp
 import qrcode
-from jose import jwt, JWTError
+import jwt
+from jwt import PyJWTError as JWTError
 
 from app.config import settings
 

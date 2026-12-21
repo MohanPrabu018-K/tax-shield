@@ -53,7 +53,7 @@ async def _require_statutory_plan(
 
 
 from app.api_helpers import org_match as _org_match
-from app.api_helpers import serialize as _serialize
+from app.api_helpers import rate_ok, serialize as _serialize
 
 
 def _required_domain_perm(export_type: str) -> str:
@@ -303,6 +303,8 @@ async def generate_export(
     ctx: TenantContext = Depends(require_permission("statutory:export")),
     current_user: User = Depends(get_current_active_user),
 ):
+    if not rate_ok(f"statutory-gen:{current_user.id}", ceiling=30, window=3600):
+        raise HTTPException(status_code=429, detail="Too many statutory generations. Try again later.")
     export_type = str(body.get("export_type") or "").strip().upper()
     if export_type not in SE.EXPORT_TYPES:
         raise HTTPException(

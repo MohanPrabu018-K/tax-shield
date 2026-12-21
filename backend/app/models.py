@@ -17,8 +17,11 @@ class PyObjectId(ObjectId):
         return ObjectId(v)
 
     @classmethod
-    def __get_pydantic_json_schema__(cls, field_schema):
-        field_schema.update(type="string")
+    def __get_pydantic_json_schema__(cls, core_schema, handler=None):
+        # ObjectIds serialize as plain strings. The core schema here is a
+        # plain-validator function (no JSON-schema representation), so we
+        # return the string schema directly instead of delegating to handler.
+        return {"type": "string"}
 
 
 class TransactionBase(BaseModel):

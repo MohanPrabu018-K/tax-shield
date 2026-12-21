@@ -84,7 +84,7 @@ export default function OnboardingPage() {
     }
     const done = new Date().toISOString();
     persist({ completedAt: done });
-    toast.success('Workspace ready');
+    toast.success('Workspace ready — preferences saved on this device');
     router.push('/dashboard');
   };
 

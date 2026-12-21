@@ -66,6 +66,72 @@ def test_vault_key_fail_closed_in_production(monkeypatch):
         vault_crypto.encrypt_secret("anything")
 
 
+def test_rate_limiter_unit_behaviour():
+    from app.api_helpers import rate_ok, reset_rate_limits
+
+    reset_rate_limits()
+    assert all(rate_ok("probe-key", ceiling=3, window=60) for _ in range(3))
+    assert rate_ok("probe-key", ceiling=3, window=60) is False
+    assert rate_ok("other-key", ceiling=3, window=60) is True
+    reset_rate_limits()
+    assert rate_ok("probe-key", ceiling=3, window=60) is True
+
+
+def test_statutory_generate_rate_limited(monkeypatch):
+    import asyncio as _aio
+    from datetime import datetime as _dt, timedelta as _td
+
+    from bson import ObjectId as _OID
+    from fastapi import FastAPI as _FA
+    from fastapi.testclient import TestClient as _TC
+    from mongomock_motor import AsyncMongoMockClient as _MM
+
+    from app import database as _dbm
+    from app import rbac as _rbacm
+    from app import statutory_api as _stat
+    from app.api_helpers import reset_rate_limits
+    from app.auth import get_current_active_user as _gcau
+    from app.models import UserInDB as _U
+
+    reset_rate_limits()
+    db = _MM()["tax_shield_ratelimit_test"]
+
+    async def _fake():
+        return db
+
+    monkeypatch.setattr(_dbm, "get_database", _fake)
+    monkeypatch.setattr(_rbacm, "get_database", _fake)
+    monkeypatch.setattr(_stat, "get_database", _fake)
+
+    partner = _U(email="rl.partner@firm.in", name="RL Partner", is_active=True,
+                 financial_year="2025-26", hashed_password="x")
+    partner.id = _OID()
+    org_id = _OID()
+    now = _dt.utcnow()
+
+    async def _seed():
+        await db.organizations.insert_one({"_id": org_id, "name": "RL Firm", "plan": "professional",
+                                           "trial_ends_at": now - _td(days=1), "created_at": now})
+        await db.users.insert_one({"_id": partner.id, "email": partner.email, "name": partner.name, "is_active": True})
+        await db.memberships.insert_one({"organization_id": org_id, "user_id": partner.id,
+                                         "role": "partner", "active": True})
+        await db.subscriptions.insert_one({"organization_id": org_id, "user_id": partner.id,
+                                           "plan": "professional", "status": "ACTIVE",
+                                           "explicit_plan": True, "history": []})
+
+    _aio.run(_seed())
+    app = _FA()
+    app.include_router(_stat.router)
+    app.dependency_overrides[_gcau] = lambda: partner
+    client = _TC(app)
+
+    payload = {"export_type": "ITR_JSON", "pan": "AABCA1234F", "data": {"salary": 100000}}
+    statuses = [client.post("/api/practice/statutory/generate", json=payload).status_code for _ in range(31)]
+    assert statuses[:30] == [200] * 30
+    assert statuses[30] == 429
+    reset_rate_limits()
+
+
 def test_vault_reveal_mfa_policy_enforced(monkeypatch):
     """Firm policy require_mfa_for_privileged_roles=True must block vault
     reveal for a privileged user without MFA, and allow it once MFA is on."""
@@ -135,6 +201,16 @@ def test_vault_reveal_mfa_policy_enforced(monkeypatch):
     allowed = client.post(f"/api/practice/pro/vault/{vid}/reveal", json={})
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["secret"] == "MfaSecret#2026"
+
+
+def test_openapi_generates_with_professional_paths():
+    from app.main import app as main_app
+
+    spec = main_app.openapi()
+    paths = spec["paths"]
+    for prefix in ("/api/practice/pro/vault", "/api/practice/notices", "/api/practice/statutory/generate"):
+        assert prefix in paths, prefix
+    assert len([p for p in paths if p.startswith("/api")]) > 200
 
 
 def test_backup_covers_all_professional_collections():

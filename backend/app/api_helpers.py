@@ -9,8 +9,33 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
+import time
+
 from bson import ObjectId
 from fastapi import Request
+
+# ---------------------------------------------------------------------------
+# Lean in-process rate limiting (single-worker deployment assumption, which
+# is the documented pilot topology). Sliding-window counters keyed by
+# caller-supplied keys (user id / client IP from the TCP peer — forwarded
+# headers are never trusted). Swap for a shared store if scaled horizontally.
+# ---------------------------------------------------------------------------
+_rate_buckets: dict[str, list[float]] = {}
+
+
+def rate_ok(key: str, ceiling: int = 20, window: int = 900) -> bool:
+    now = time.time()
+    arr = _rate_buckets.setdefault(key, [])
+    while arr and arr[0] < now - window:
+        arr.pop(0)
+    if len(arr) >= ceiling:
+        return False
+    arr.append(now)
+    return True
+
+
+def reset_rate_limits() -> None:
+    _rate_buckets.clear()
 
 
 def request_id(request: Request) -> Optional[str]:

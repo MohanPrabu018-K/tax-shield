@@ -25,7 +25,8 @@ TOTP MFA is implemented (`/api/auth/mfa`, PyOTP + QR). Firms can set `require_mf
 - Secrets encrypted at rest, **masked** in every listing/serialization; reveal is one-time, permission-gated (`vault:unlock`), MFA-policy-aware, and audit-logged **without** the secret ever entering logs/audit meta (test-asserted).
 - Raw private-key/PKCS#12 material is **rejected at write time** — DSC keys belong on the hardware token and are never stored by TaxShield.
 - Expiry tracking with 30/90-day reminders; revoke destroys the stored secret immediately.
-- `VAULT_ENCRYPTION_KEY` is **required in production** (fail-closed); rotate with a re-encryption runbook (operator procedure, not automated).
+- `VAULT_ENCRYPTION_KEY` is **required in production** (fail-closed).
+- **Key handling (practical procedure):** store the key in your secret manager / deployment env — never in the database backup itself. Losing the key makes stored secrets **unrecoverable by design** (re-create those vault entries from the credential owner; DSC tokens themselves are unaffected). Rotation: (1) back up DB + old key together, (2) reveal each stored secret via the audited reveal endpoint while the old key is live, (3) set the new `VAULT_ENCRYPTION_KEY`, restart, (4) re-store secrets and verify reveals, (5) destroy the old key copy. No enterprise KMS is required at this scale.
 
 ## Secrets management
 
@@ -50,7 +51,7 @@ Restore refuses same-DB overwrite without `--force` and fails on verification er
 
 ## Rate limiting
 
-In-app auth rate limiting (`AUTH_RATE_LIMIT` / `AUTH_RATE_WINDOW_SECONDS`, default generous for E2E). **Production:** add edge/WAF rate limiting in front of `/api/auth/*` and upload endpoints.
+In-app sliding-window rate limiting (single-process, matching the documented one-worker deployment): login/register per IP (`AUTH_RATE_LIMIT` / `AUTH_RATE_WINDOW_SECONDS`), MFA verification per IP (10/15 min), vault reveal per user (10/15 min), statutory generation per user (30/h), chat per user, password-change per user. Keys use the TCP peer IP only — forwarded headers are never trusted. **Production:** if you scale beyond one worker, move these counters to a shared store and add edge/WAF limiting in front of `/api/auth/*` and upload endpoints.
 
 ## Production hardening checklist
 
@@ -75,8 +76,8 @@ Health: `GET /health` (liveness), `GET /ready` (DB readiness), `GET /api/admin/h
 
 ## Known security limitations (honest residuals)
 
-1. **Starlette advisories** (0.46.2 line): fixes require a FastAPI upgrade pass — starlette 1.x changes route introspection (`_IncludedRouter`), so this needs a compatibility-tested upgrade, tracked as a release blocker for production promotion (staging acceptable).
-2. **python-jose / ecdsa advisories with no fix version** at last audit: exposure limited (HS256-only decode; ecdsa path unused). Monitor upstream; consider migrating JWT handling to PyJWT in a future hardening pass.
-3. **Frontend dev-tooling advisories** (`mongodb-memory-server` chain, removed as unused in cleanup; remaining items are dev-only).
+1. **Starlette 1.x advisories** (PYSEC-2026-161/2280/2281/248/249 against the pinned 0.49.1): fixed only in starlette 1.x, which changes route introspection (`_IncludedRouter`) and currently breaks OpenAPI generation with this codebase's Pydantic models (a related PyObjectId hook bug was found and fixed in the lean pass; full 1.x compatibility needs a dedicated pass). FastAPI 0.128.0 + Starlette 0.49.1 is the tested, pinned combination; re-evaluate at each FastAPI minor release.
+2. **JWT library:** migrated from python-jose to PyJWT (HS256 only) — the outstanding python-jose/ecdsa advisories are **resolved by removal** (neither package is installed).
+3. **Frontend dev-tooling advisories** (`mongodb-memory-server` chain was removed as unused; remaining items are dev-only).
 4. Single uvicorn worker pilot topology; add workers/caching + edge rate limiting before multi-tenant growth.
 5. Legacy accounting routers rely on tenant-query helpers (verified by live isolation tests); a dedicated legacy IDOR sweep is recommended before production.

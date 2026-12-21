@@ -50,7 +50,7 @@ def main():
     HB, tokB = reg(f"firmB-{SUF}@probe.in", "Firm B Owner")
 
     # --- expired / forged tokens ---
-    from jose import jwt as jose_jwt
+    import jwt as jose_jwt  # PyJWT (migrated from python-jose)
 
     past = int(time.time()) - 3600
     expired = jose_jwt.encode({"sub": f"firmA-{SUF}@probe.in", "exp": past, "ver": 0},
