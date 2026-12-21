@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { api } from '@/lib/api';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
@@ -8,10 +9,11 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { PageLoading, EmptyState, ErrorState } from '@/components/ui/State';
 import { formatCurrency } from '@/lib/utils';
-import { Plus, Minus, Trash2 } from 'lucide-react';
+import { Plus, Minus, Trash2, AlertTriangle, ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function PosPage() {
+  const [showLegacy, setShowLegacy] = useState(false);
   const [products, setProducts] = useState<any[]>([]);
   const [query, setQuery] = useState('');
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -34,7 +36,11 @@ export default function PosPage() {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (showLegacy) {
+      load();
+    }
+  }, [showLegacy]);
 
   const add = (sku: string, delta: number) =>
     setCart((c) => {
@@ -79,10 +85,37 @@ export default function PosPage() {
     <DashboardLayout>
       <div className="space-y-6">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Point of Sale</h2>
-          <p className="text-gray-500 mt-1">Fast billing — product → cart → tax → payment → invoice, books and stock</p>
+          <h2 className="text-2xl font-bold text-gray-900">Point of Sale (Deprecated)</h2>
+          <p className="text-gray-500 mt-1">Consolidated into TaxShield Professional Invoicing &amp; Accounting</p>
         </div>
 
+        <Card className="border-amber-200 bg-amber-50/70">
+          <CardContent className="p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1.5 text-sm text-amber-950">
+                <p className="font-semibold">Standalone POS is deprecated in TaxShield Professional</p>
+                <p className="text-amber-900/90">
+                  TaxShield Professional is focused on Chartered Accountant practice management and Tally companion workflows.
+                  All historical <code className="px-1 py-0.5 bg-amber-100 rounded text-xs">POS-*</code> invoices, stock moves, and accounting journals are <strong>100% preserved</strong> and never deleted.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Link href="/invoices" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">
+                Go to Invoices &amp; Billing <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link href="/accounting" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100">
+                View Preserved Books &amp; Ledger
+              </Link>
+              <Button variant="secondary" size="sm" onClick={() => setShowLegacy((v) => !v)}>
+                {showLegacy ? 'Hide Legacy POS View' : 'Open Legacy POS View (Preserved)'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {showLegacy && (
         <div className="grid lg:grid-cols-2 gap-6">
           <Card>
             <CardHeader><CardTitle>Products</CardTitle></CardHeader>
@@ -139,6 +172,7 @@ export default function PosPage() {
             </CardContent>
           </Card>
         </div>
+        )}
       </div>
     </DashboardLayout>
   );

@@ -152,7 +152,9 @@ def test_journey_d_practice():
     rid = rv["id"]
     assert requests.patch(f"{API}/reviews/{rid}/transition", json={"to": "needs_review"}, headers=H).status_code == 200
     bad = requests.patch(f"{API}/reviews/{rid}/transition", json={"to": "approved"}, headers=H)
-    assert bad.status_code == 422  # must go through accountant/ca
+    # Maker-checker (SQC-1) is enforced by the RBAC layer with 403 before the
+    # state machine's 422 - either way self-approval must be blocked.
+    assert bad.status_code == 403  # must go through accountant/ca (maker-checker)
     ov = requests.get(f"{API}/practice/overview", headers=H).json()
     assert ov["clients"] == 1
 

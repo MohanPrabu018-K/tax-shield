@@ -15,11 +15,65 @@ from app.auth import get_current_active_user
 from app.database import get_database
 from app.models import User
 from app.pagination import paginate
+from app.rbac import (
+    TenantContext,
+    check_client_access,
+    enforce_maker_checker,
+    get_tenant_context,
+    record_access_log,
+    require_permission,
+)
 from app.validation import parse_object_id
 from app.audit import log_event
 from app import feature_flags as FF
 
 router = APIRouter()
+
+
+async def _require_non_viewer(
+    request: Request,
+    ctx: TenantContext = Depends(get_tenant_context),
+    current_user: User = Depends(get_current_active_user),
+) -> TenantContext:
+    if ctx.role == "viewer":
+        db = await get_database()
+        await record_access_log(
+            db,
+            organization_id=ctx.organization_id,
+            user_id=ctx.user_id,
+            email=current_user.email,
+            event="ACCESS_DENIED",
+            request=request,
+            meta={"role": ctx.role, "path": str(request.url.path), "reason": "viewer_read_only"},
+        )
+        raise HTTPException(status_code=403, detail="Forbidden: viewer role is read-only")
+    return ctx
+
+
+def _tenant_query(ctx: TenantContext, current_user: User) -> dict:
+    return {
+        "$or": [
+            {"organization_id": ctx.organization_id},
+            {"organization_id": str(ctx.organization_id)},
+            {"organization_id": None, "user_id": current_user.id},
+        ]
+    }
+
+
+def _client_scope_filter(ctx: TenantContext, *, id_field: str = "client_id") -> Optional[dict]:
+    if ctx.is_firm_wide():
+        return None
+    if id_field == "_id":
+        oids = [ObjectId(c) for c in ctx.assigned_client_ids if ObjectId.is_valid(c)]
+        return {"_id": {"$in": oids}}
+    return {id_field: {"$in": ctx.assigned_client_ids}}
+
+
+def _merge_filter(base: dict, extra: Optional[dict] = None, extra2: Optional[dict] = None) -> dict:
+    parts = [p for p in (base, extra, extra2) if p]
+    if len(parts) == 1:
+        return parts[0]
+    return {"$and": parts}
 
 
 def _rid(request: Request) -> Optional[str]:
@@ -75,7 +129,11 @@ async def _next_seq(db, user_id, prefix: str) -> int:
 # ---------------- Phase 3: accounting ----------------
 
 @router.post("/accounts/ensure-seed")
-async def accounts_seed(request: Request, current_user: User = Depends(get_current_active_user)):
+async def accounts_seed(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     _need("FEATURE_ACCOUNTING")
     db = await get_database()
     await _ensure_accounts(db, current_user.id)
@@ -92,8 +150,12 @@ async def accounts_list(current_user: User = Depends(get_current_active_user)):
 
 
 @router.post("/journals")
-async def journal_post(body: dict, request: Request,
-                       current_user: User = Depends(get_current_active_user)):
+async def journal_post(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     _need("FEATURE_ACCOUNTING")
     from app.accounting import validate_journal
 
@@ -140,8 +202,13 @@ async def journals_list(current_user: User = Depends(get_current_active_user),
 
 
 @router.post("/journals/{jid}/reverse")
-async def journal_reverse(jid: str, body: dict, request: Request,
-                          current_user: User = Depends(get_current_active_user)):
+async def journal_reverse(
+    jid: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     _need("FEATURE_ACCOUNTING")
     from app.accounting import validate_journal
 
@@ -243,8 +310,12 @@ async def cash_flow(current_user: User = Depends(get_current_active_user)):
 # ---------------- Phase 4: finance ops ----------------
 
 @router.post("/parties")
-async def party_create(body: dict, request: Request,
-                       current_user: User = Depends(get_current_active_user)):
+async def party_create(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     kind = (body.get("kind") or "").lower()
     if kind not in ("customer", "vendor"):
         raise HTTPException(status_code=422, detail="kind must be customer|vendor")
@@ -274,7 +345,11 @@ async def parties_list(kind: Optional[str] = None,
 
 
 @router.delete("/parties/{pid}")
-async def party_delete(pid: str, current_user: User = Depends(get_current_active_user)):
+async def party_delete(
+    pid: str,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     db = await get_database()
     r = await db.parties.delete_one(
         {"_id": parse_object_id(pid, "party"), "user_id": current_user.id})
@@ -284,7 +359,11 @@ async def party_delete(pid: str, current_user: User = Depends(get_current_active
 
 
 @router.post("/imports/analyze")
-async def import_analyze(body: dict, current_user: User = Depends(get_current_active_user)):
+async def import_analyze(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     """Validate + dedup candidate rows against existing fingerprints. No silent drops."""
     from app.finance import fingerprint, find_duplicates, suggest_category
 
@@ -305,8 +384,11 @@ async def import_analyze(body: dict, current_user: User = Depends(get_current_ac
 
 
 @router.post("/categorize/suggest")
-async def categorize_suggest(body: dict,
-                             current_user: User = Depends(get_current_active_user)):
+async def categorize_suggest(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.finance import suggest_category
 
     return suggest_category(body.get("description", ""),
@@ -362,8 +444,12 @@ async def _make_invoice(db, user_id, body: dict, kind: str, prefix: str) -> dict
 
 
 @router.post("/invoices")
-async def invoice_create(body: dict, request: Request,
-                         current_user: User = Depends(get_current_active_user)):
+async def invoice_create(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     db = await get_database()
     from app.commerce import check_limit as _check_inv
 
@@ -416,8 +502,12 @@ async def invoice_get(iid: str, current_user: User = Depends(get_current_active_
 
 
 @router.post("/invoices/{iid}/transition")
-async def invoice_transition(iid: str, body: dict,
-                             current_user: User = Depends(get_current_active_user)):
+async def invoice_transition(
+    iid: str,
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.invoicing import transition
 
     db = await get_database()
@@ -436,8 +526,13 @@ async def invoice_transition(iid: str, body: dict,
 
 
 @router.post("/invoices/{iid}/payments")
-async def invoice_pay(iid: str, body: dict, request: Request,
-                      current_user: User = Depends(get_current_active_user)):
+async def invoice_pay(
+    iid: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.invoicing import apply_payment
 
     db = await get_database()
@@ -465,8 +560,12 @@ async def invoice_pay(iid: str, body: dict, request: Request,
 
 
 @router.post("/credit-notes")
-async def credit_note(body: dict, request: Request,
-                      current_user: User = Depends(get_current_active_user)):
+async def credit_note(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     db = await get_database()
     inv = await _make_invoice(db, current_user.id, body, "credit_note", "CN")
     await log_event("CREDIT_NOTE_CREATED", user_id=current_user.id, request_id=_rid(request))
@@ -474,8 +573,12 @@ async def credit_note(body: dict, request: Request,
 
 
 @router.post("/debit-notes")
-async def debit_note(body: dict, request: Request,
-                     current_user: User = Depends(get_current_active_user)):
+async def debit_note(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     db = await get_database()
     inv = await _make_invoice(db, current_user.id, body, "debit_note", "DN")
     await log_event("DEBIT_NOTE_CREATED", user_id=current_user.id, request_id=_rid(request))
@@ -498,16 +601,22 @@ async def gst_summary(current_user: User = Depends(get_current_active_user)):
 # ---------------- Phase 6: GST + TDS ----------------
 
 @router.post("/gst/validate")
-async def gst_validate(body: dict,
-                       current_user: User = Depends(get_current_active_user)):
+async def gst_validate(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.gst import validate_gstin
 
     return validate_gstin(body.get("gstin", ""))
 
 
 @router.post("/gst/reconcile")
-async def gst_reconcile(body: dict,
-                        current_user: User = Depends(get_current_active_user)):
+async def gst_reconcile(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.gst import gst_reconcile as _gr
 
     try:
@@ -525,8 +634,11 @@ async def tds_sections(current_user: User = Depends(get_current_active_user)):
 
 
 @router.post("/tds/compute")
-async def tds_compute(body: dict,
-                      current_user: User = Depends(get_current_active_user)):
+async def tds_compute(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.tds import compute_tds
 
     try:
@@ -537,8 +649,12 @@ async def tds_compute(body: dict,
 
 
 @router.post("/tds-records")
-async def tds_record(body: dict, request: Request,
-                     current_user: User = Depends(get_current_active_user)):
+async def tds_record(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.tds import compute_tds
 
     try:
@@ -577,8 +693,11 @@ async def tds_summary(current_user: User = Depends(get_current_active_user)):
 # ---------------- Phase 7: income-tax 2.0 ----------------
 
 @router.post("/gains/compute")
-async def gains_compute(body: dict,
-                        current_user: User = Depends(get_current_active_user)):
+async def gains_compute(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.taxplus import capital_gain
 
     try:
@@ -594,8 +713,11 @@ async def gains_compute(body: dict,
 
 
 @router.post("/itr/applicability")
-async def itr_apply(body: dict,
-                    current_user: User = Depends(get_current_active_user)):
+async def itr_apply(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.taxplus import itr_applicability
 
     out = itr_applicability({"income_categories": body.get("income_categories", []),
@@ -624,8 +746,11 @@ async def planning(regime: str = "old",
 # ---------------- Phase 8: document intelligence ----------------
 
 @router.post("/docs/classify")
-async def docs_classify(body: dict,
-                        current_user: User = Depends(get_current_active_user)):
+async def docs_classify(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.docsintel import classify_document
 
     return classify_document(body.get("filename", ""), body.get("mime", ""),
@@ -633,8 +758,11 @@ async def docs_classify(body: dict,
 
 
 @router.post("/docs/evidence-check")
-async def docs_evidence(body: dict,
-                        current_user: User = Depends(get_current_active_user)):
+async def docs_evidence(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.docsintel import check_evidence
 
     if not isinstance(body.get("required"), list):
@@ -643,7 +771,11 @@ async def docs_evidence(body: dict,
 
 
 @router.post("/doc-links")
-async def doc_link(body: dict, current_user: User = Depends(get_current_active_user)):
+async def doc_link(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:write")),
+):
     db = await get_database()
     ln = {"user_id": current_user.id, "event": (body.get("event") or "other")[:100],
           "document_id": body.get("document_id"), "note": (body.get("note") or "")[:500],
@@ -663,15 +795,32 @@ async def doc_links_summary(current_user: User = Depends(get_current_active_user
 
 
 @router.patch("/documents/{did}/verify")
-async def doc_verify(did: str, body: dict,
-                     current_user: User = Depends(get_current_active_user)):
+async def doc_verify(
+    did: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:write")),
+):
     from app.docsintel import verify_transition
 
     db = await get_database()
     d = await db.documents.find_one(
-        {"_id": parse_object_id(did, "document"), "user_id": current_user.id})
+        {
+            "_id": parse_object_id(did, "document"),
+            "$or": [
+                {"organization_id": ctx.organization_id},
+                {"organization_id": str(ctx.organization_id)},
+                {"organization_id": None, "user_id": current_user.id},
+            ],
+        }
+    )
     if not d:
         raise HTTPException(status_code=404, detail="Document not found")
+    if d.get("client_id"):
+        await check_client_access(db, ctx, str(d["client_id"]), request=request, email=current_user.email)
+    if d.get("restricted") and not ctx.has_permission("docs:restricted_read"):
+        raise HTTPException(status_code=403, detail="Forbidden: restricted document access denied")
     try:
         # 'complete' (upload default) is the verified-equivalent in this workflow.
         cur = str(d.get("verification_status", "pending"))
@@ -712,7 +861,10 @@ async def month_end(current_user: User = Depends(get_current_active_user)):
 
 
 @router.post("/close/month-end")
-async def month_end_complete(current_user: User = Depends(get_current_active_user)):
+async def month_end_complete(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     """Authenticated user explicitly marks the month closed after reviewing readiness."""
     from app.intel import month_end_close
     from app.analysis import analysis_engine
@@ -734,7 +886,11 @@ async def month_end_complete(current_user: User = Depends(get_current_active_use
 
 
 @router.post("/intel/what-changed")
-async def changed(body: dict, current_user: User = Depends(get_current_active_user)):
+async def changed(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.intel import what_changed
 
     if not isinstance(body.get("current"), dict) or not isinstance(body.get("previous"), dict):
@@ -753,7 +909,11 @@ async def anomalies(current_user: User = Depends(get_current_active_user)):
 
 
 @router.post("/intel/forecast")
-async def forecast(body: dict, current_user: User = Depends(get_current_active_user)):
+async def forecast(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.intel import forecast_cash
 
     try:
@@ -838,15 +998,21 @@ async def asst_overdue(current_user: User = Depends(get_current_active_user)):
 # ---------------- Phase 11: practice ----------------
 
 @router.post("/clients")
-async def client_create(body: dict, current_user: User = Depends(get_current_active_user)):
+async def client_create(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:write")),
+):
     _need("FEATURE_CA_WORKSPACE")
     if not (body.get("name") or "").strip():
         raise HTTPException(status_code=422, detail="name is required")
     db = await get_database()
     from app.commerce import check_limit as _check_clients
 
-    await _check_clients(db, current_user.id, "clients")
-    c = {"user_id": current_user.id, "name": body["name"].strip()[:200],
+    await _check_clients(db, current_user.id, "clients", organization_id=ctx.organization_id)
+    c = {"user_id": current_user.id, "organization_id": ctx.organization_id,
+         "name": body["name"].strip()[:200],
          "contact": (body.get("contact") or "")[:200], "business": (body.get("business") or "")[:200],
          "created_at": datetime.utcnow()}
     r = await db.clients.insert_one(c)
@@ -855,16 +1021,26 @@ async def client_create(body: dict, current_user: User = Depends(get_current_act
 
 
 @router.get("/clients")
-async def clients_list(current_user: User = Depends(get_current_active_user),
-                       skip: Optional[int] = None, limit: Optional[int] = None):
+async def clients_list(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+    skip: Optional[int] = None,
+    limit: Optional[int] = None,
+):
     _need("FEATURE_CA_WORKSPACE")
     db = await get_database()
-    rows = await db.clients.find({"user_id": current_user.id}).sort("name", 1).to_list(None)
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx, id_field="_id"))
+    rows = await db.clients.find(full_q).sort("name", 1).to_list(None)
     return [doc(r) for r in paginate(rows, skip, limit)]
 
 
 @router.post("/tasks")
-async def task_create(body: dict, current_user: User = Depends(get_current_active_user)):
+async def task_create(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:write")),
+):
     _need("FEATURE_CA_WORKSPACE")
     from app.practice import check_task
 
@@ -873,7 +1049,12 @@ async def task_create(body: dict, current_user: User = Depends(get_current_activ
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     db = await get_database()
-    t = {"user_id": current_user.id, "client": (body.get("client") or "")[:200],
+    if body.get("client_id"):
+        await check_client_access(db, ctx, str(body["client_id"]), request=request, email=current_user.email)
+    t = {"user_id": current_user.id, "organization_id": ctx.organization_id,
+         "preparer_user_id": str(current_user.id),
+         "client_id": body.get("client_id", ""),
+         "client": (body.get("client") or "")[:200],
          "title": (body.get("title") or "").strip()[:300], "due": body.get("due"),
          "status": body.get("status", "open"), "created_at": datetime.utcnow()}
     if not t["title"]:
@@ -884,17 +1065,27 @@ async def task_create(body: dict, current_user: User = Depends(get_current_activ
 
 
 @router.get("/tasks")
-async def tasks_list(current_user: User = Depends(get_current_active_user),
-                     skip: Optional[int] = None, limit: Optional[int] = None):
+async def tasks_list(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:read")),
+    skip: Optional[int] = None,
+    limit: Optional[int] = None,
+):
     _need("FEATURE_CA_WORKSPACE")
     db = await get_database()
-    rows = await db.tasks.find({"user_id": current_user.id}).sort("created_at", -1).to_list(None)
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx))
+    rows = await db.tasks.find(full_q).sort("created_at", -1).to_list(None)
     return [doc(r) for r in paginate(rows, skip, limit)]
 
 
 @router.patch("/tasks/{tid}")
-async def task_patch(tid: str, body: dict,
-                     current_user: User = Depends(get_current_active_user)):
+async def task_patch(
+    tid: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:transition")),
+):
     _need("FEATURE_CA_WORKSPACE")
     from app.practice import check_task
 
@@ -903,16 +1094,25 @@ async def task_patch(tid: str, body: dict,
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     db = await get_database()
-    r = await db.tasks.update_one(
-        {"_id": parse_object_id(tid, "task"), "user_id": current_user.id},
-        {"$set": {"status": body["status"]}})
-    if r.matched_count == 0:
+    oid = parse_object_id(tid, "task")
+    existing = await db.tasks.find_one(
+        {"_id": oid, "$or": [{"organization_id": ctx.organization_id}, {"organization_id": None, "user_id": current_user.id}]}
+    )
+    if not existing:
         raise HTTPException(status_code=404, detail="Task not found")
+    if existing.get("client_id"):
+        await check_client_access(db, ctx, str(existing["client_id"]), request=request, email=current_user.email)
+    await db.tasks.update_one({"_id": oid}, {"$set": {"status": body["status"]}})
     return {"message": "Task updated"}
 
 
 @router.post("/doc-requests")
-async def docreq_create(body: dict, current_user: User = Depends(get_current_active_user)):
+async def docreq_create(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:write")),
+):
     _need("FEATURE_CA_WORKSPACE")
     from app.practice import check_docreq
 
@@ -923,7 +1123,12 @@ async def docreq_create(body: dict, current_user: User = Depends(get_current_act
     if not isinstance(body.get("items"), list) or not body["items"]:
         raise HTTPException(status_code=422, detail="items list required")
     db = await get_database()
-    d = {"user_id": current_user.id, "client": (body.get("client") or "")[:200],
+    if body.get("client_id"):
+        await check_client_access(db, ctx, str(body["client_id"]), request=request, email=current_user.email)
+    d = {"user_id": current_user.id, "organization_id": ctx.organization_id,
+         "practice_id": str(current_user.id),
+         "client_id": body.get("client_id", ""),
+         "client": (body.get("client") or "")[:200],
          "items": body["items"][:50], "status": body.get("status", "requested"),
          "created_at": datetime.utcnow()}
     r = await db.doc_requests.insert_one(d)
@@ -932,17 +1137,27 @@ async def docreq_create(body: dict, current_user: User = Depends(get_current_act
 
 
 @router.get("/doc-requests")
-async def docreq_list(current_user: User = Depends(get_current_active_user),
-                      skip: Optional[int] = None, limit: Optional[int] = None):
+async def docreq_list(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:read")),
+    skip: Optional[int] = None,
+    limit: Optional[int] = None,
+):
     _need("FEATURE_CA_WORKSPACE")
     db = await get_database()
-    rows = await db.doc_requests.find({"user_id": current_user.id}).sort("created_at", -1).to_list(None)
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx))
+    rows = await db.doc_requests.find(full_q).sort("created_at", -1).to_list(None)
     return [doc(r) for r in paginate(rows, skip, limit)]
 
 
 @router.patch("/doc-requests/{did}")
-async def docreq_patch(did: str, body: dict,
-                       current_user: User = Depends(get_current_active_user)):
+async def docreq_patch(
+    did: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:write")),
+):
     _need("FEATURE_CA_WORKSPACE")
     from app.practice import check_docreq
 
@@ -951,19 +1166,33 @@ async def docreq_patch(did: str, body: dict,
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     db = await get_database()
-    r = await db.doc_requests.update_one(
-        {"_id": parse_object_id(did, "doc-request"), "user_id": current_user.id},
-        {"$set": {"status": body["status"]}})
-    if r.matched_count == 0:
+    oid = parse_object_id(did, "doc-request")
+    existing = await db.doc_requests.find_one(
+        {"_id": oid, "$or": [{"organization_id": ctx.organization_id}, {"organization_id": None, "user_id": current_user.id}]}
+    )
+    if not existing:
         raise HTTPException(status_code=404, detail="Request not found")
+    if existing.get("client_id"):
+        await check_client_access(db, ctx, str(existing["client_id"]), request=request, email=current_user.email)
+    await db.doc_requests.update_one({"_id": oid}, {"$set": {"status": body["status"]}})
     return {"message": "Request updated"}
 
 
 @router.post("/reviews")
-async def review_create(body: dict, current_user: User = Depends(get_current_active_user)):
+async def review_create(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:write")),
+):
     _need("FEATURE_CA_WORKSPACE")
     db = await get_database()
-    r_ = {"user_id": current_user.id, "entity": (body.get("entity") or "")[:200],
+    if body.get("client_id"):
+        await check_client_access(db, ctx, str(body["client_id"]), request=request, email=current_user.email)
+    r_ = {"user_id": current_user.id, "organization_id": ctx.organization_id,
+          "preparer_user_id": str(current_user.id),
+          "client_id": body.get("client_id", ""),
+          "entity": (body.get("entity") or "")[:200],
           "state": "auto", "note": (body.get("note") or "")[:500],
           "created_at": datetime.utcnow()}
     r = await db.reviews.insert_one(r_)
@@ -972,49 +1201,105 @@ async def review_create(body: dict, current_user: User = Depends(get_current_act
 
 
 @router.get("/reviews")
-async def reviews_list(current_user: User = Depends(get_current_active_user),
-                       skip: Optional[int] = None, limit: Optional[int] = None):
+async def reviews_list(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("reviews:read")),
+    skip: Optional[int] = None,
+    limit: Optional[int] = None,
+):
     _need("FEATURE_CA_WORKSPACE")
     db = await get_database()
-    rows = await db.reviews.find({"user_id": current_user.id}).sort("created_at", -1).to_list(None)
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx))
+    rows = await db.reviews.find(full_q).sort("created_at", -1).to_list(None)
     return [doc(r) for r in paginate(rows, skip, limit)]
 
 
 @router.patch("/reviews/{rid}/transition")
-async def review_move(rid: str, body: dict,
-                      current_user: User = Depends(get_current_active_user)):
+async def review_move(
+    rid: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:transition")),
+):
     _need("FEATURE_CA_WORKSPACE")
     from app.practice import review_transition
 
     db = await get_database()
     rev = await db.reviews.find_one(
-        {"_id": parse_object_id(rid, "review"), "user_id": current_user.id})
+        {
+            "_id": parse_object_id(rid, "review"),
+            "$or": [
+                {"organization_id": ctx.organization_id},
+                {"organization_id": str(ctx.organization_id)},
+                {"organization_id": None, "user_id": current_user.id},
+            ],
+        }
+    )
     if not rev:
         raise HTTPException(status_code=404, detail="Review not found")
+    if rev.get("client_id"):
+        await check_client_access(db, ctx, str(rev["client_id"]), request=request, email=current_user.email)
+    target = body.get("to", "")
+    if target == "approved":
+        if not ctx.has_permission("reviews:approve"):
+            await record_access_log(
+                db,
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                email=current_user.email,
+                event="ACCESS_DENIED",
+                request=request,
+                meta={"permission": "reviews:approve", "role": ctx.role, "review_id": rid},
+            )
+            raise HTTPException(status_code=403, detail=f"Forbidden: role '{ctx.role}' lacks permission 'reviews:approve'")
+        enforce_maker_checker(current_user.id, rev.get("preparer_user_id"), label="review")
     try:
-        new = review_transition(rev.get("state", "auto"), body.get("to", ""))
+        new = review_transition(rev.get("state", "auto"), target)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    await db.reviews.update_one({"_id": rev["_id"]}, {"$set": {"state": new}})
+    patch_set: dict = {"state": new}
+    if new in ("needs_review", "accountant"):
+        patch_set["preparer_user_id"] = str(current_user.id)
+    if new == "approved":
+        patch_set["reviewer_id"] = str(current_user.id)
+    await db.reviews.update_one({"_id": rev["_id"]}, {"$set": patch_set})
+    if new == "approved":
+        await log_event(
+            "REVIEW_APPROVED",
+            user_id=current_user.id,
+            organization_id=ctx.organization_id,
+            obj=f"review:{rid}",
+            meta={"preparer_user_id": str(rev.get("preparer_user_id") or "")},
+            request_id=_rid(request),
+        )
     return {"message": "Review updated", "state": new}
 
 
 @router.get("/practice/overview")
-async def practice_overview(current_user: User = Depends(get_current_active_user)):
+async def practice_overview(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+):
     _need("FEATURE_CA_WORKSPACE")
     from app.practice import practice_overview as _ov
 
     db = await get_database()
-    clients = await db.clients.find({"user_id": current_user.id}).to_list(None)
-    tasks = await db.tasks.find({"user_id": current_user.id}).to_list(None)
-    reviews = await db.reviews.find({"user_id": current_user.id}).to_list(None)
+    tq = _tenant_query(ctx, current_user)
+    clients = await db.clients.find(_merge_filter(tq, _client_scope_filter(ctx, id_field="_id"))).to_list(None)
+    tasks = await db.tasks.find(_merge_filter(tq, _client_scope_filter(ctx))).to_list(None)
+    reviews = await db.reviews.find(_merge_filter(tq, _client_scope_filter(ctx))).to_list(None)
     return _ov(clients, tasks, reviews)
 
 
 # ---------------- Phase 12: inventory + POS ----------------
 
 @router.post("/products")
-async def product_create(body: dict, current_user: User = Depends(get_current_active_user)):
+async def product_create(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     _need("FEATURE_INVENTORY")
     if not (body.get("sku") or "").strip() or not (body.get("name") or "").strip():
         raise HTTPException(status_code=422, detail="sku and name are required")
@@ -1059,7 +1344,11 @@ async def products_list(current_user: User = Depends(get_current_active_user),
 
 
 @router.post("/stock-moves")
-async def stock_move(body: dict, current_user: User = Depends(get_current_active_user)):
+async def stock_move(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     _need("FEATURE_INVENTORY")
     if body.get("type") not in ("purchase", "sale", "adjust_in", "adjust_out"):
         raise HTTPException(status_code=422, detail="Bad move type")
@@ -1113,8 +1402,12 @@ async def low_stock(current_user: User = Depends(get_current_active_user)):
 
 
 @router.post("/pos/bill")
-async def pos_bill(body: dict, request: Request,
-                   current_user: User = Depends(get_current_active_user)):
+async def pos_bill(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     """Cart -> totals -> stock decrement -> sale invoice -> accounting legs."""
     _need("FEATURE_POS")
     from app.inventory import build_bill, stock_on_hand

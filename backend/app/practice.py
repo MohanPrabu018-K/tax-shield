@@ -258,7 +258,13 @@ def compute_client_risk(client: dict, tasks: list, doc_requests: list, recon_mis
 
     # 2. Overdue tasks check
     today_iso = date.today().isoformat()
-    overdue_tasks = [t for t in tasks if t.get("client_id") == client.get("id") and t.get("due_date", "") < today_iso and t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED")]
+    overdue_tasks = [
+        t for t in tasks
+        if t.get("client_id") == client.get("id")
+        and (t.get("due_date") or t.get("due") or "")
+        and str(t.get("due_date") or t.get("due") or "") < today_iso
+        and t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED", "done", "cancelled")
+    ]
     if overdue_tasks:
         score += min(len(overdue_tasks) * 20, 40)
         reasons.append(f"{len(overdue_tasks)} task(s) overdue beyond statutory deadline")
@@ -444,8 +450,13 @@ def calculate_team_workload(staff_list: list, tasks: list) -> list:
     for s in staff_list:
         s_name = s.get("name", "")
         s_tasks = [t for t in tasks if t.get("assigned_to") == s_name or t.get("assigned_staff") == s_name]
-        open_count = sum(1 for t in s_tasks if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED"))
-        overdue_count = sum(1 for t in s_tasks if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED") and t.get("due_date", "") < today)
+        open_count = sum(1 for t in s_tasks if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED", "done", "cancelled"))
+        overdue_count = sum(
+            1 for t in s_tasks
+            if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED", "done", "cancelled")
+            and (t.get("due_date") or t.get("due") or "")
+            and str(t.get("due_date") or t.get("due") or "") < today
+        )
         review_count = sum(1 for t in s_tasks if t.get("status") in ("UNDER_REVIEW", "PREPARED"))
         completed_count = sum(1 for t in s_tasks if t.get("status") in ("COMPLETED", "APPROVED"))
 
@@ -693,51 +704,141 @@ def practice_overview(clients: list, tasks: list, reviews: list) -> dict:
 
 
 
+# ---------------------------------------------------------------------------
+# Mixed-Schema Adapters (Legacy saas_api.py <-> Professional practice_api.py)
+# ---------------------------------------------------------------------------
+
+LEGACY_TASK_STATUS_MAP = {
+    "open": "NOT_STARTED",
+    "in_progress": "IN_PROGRESS",
+    "done": "COMPLETED",
+    "cancelled": "CANCELLED",
+}
+
+
+def normalize_task(doc: dict) -> dict:
+    """Normalize legacy `saas_api.py` and Professional `practice_api.py` task docs."""
+    d = dict(doc or {})
+    raw_status = str(d.get("status") or "NOT_STARTED").strip()
+    mapped_status = LEGACY_TASK_STATUS_MAP.get(raw_status.lower())
+    if mapped_status:
+        status = mapped_status
+    else:
+        status = raw_status.upper() if raw_status.upper() in TASK_STATUSES else raw_status
+    raw_due = d.get("due_date")
+    if raw_due is None:
+        raw_due = d.get("due")
+    due_date = str(raw_due)[:10] if raw_due not in (None, "") else ""
+    out = dict(d)
+    if "_id" in out and "id" not in out:
+        out["id"] = str(out["_id"])
+    out["status"] = status
+    out["due_date"] = due_date
+    out["client_id"] = str(d.get("client_id") or "")
+    out["client_name"] = str(d.get("client_name") or d.get("client") or "")
+    out["assigned_to"] = str(d.get("assigned_to") or "")
+    return out
+
+
+def normalize_client(doc: dict) -> dict:
+    """Normalize legacy `saas_api.py` and Professional `practice_api.py` client docs."""
+    d = dict(doc or {})
+    out = dict(d)
+    if "_id" in out and "id" not in out:
+        out["id"] = str(out["_id"])
+    out["name"] = str(d.get("name") or "")
+    out["status"] = str(d.get("status") or "active")
+    out["phone"] = str(d.get("phone") or d.get("contact") or "")
+    out["business_activity"] = str(d.get("business_activity") or d.get("business") or "")
+    return out
+
+
+def normalize_review(doc: dict) -> dict:
+    """Normalize legacy `saas_api.py` (`state`, `entity`) and Professional review docs."""
+    d = dict(doc or {})
+    out = dict(d)
+    if "_id" in out and "id" not in out:
+        out["id"] = str(out["_id"])
+    status = str(d.get("status") or d.get("state") or "auto")
+    out["status"] = status
+    out["state"] = str(d.get("state") or status)
+    out["title"] = str(d.get("title") or d.get("entity") or "Task Review")
+    out["client_name"] = str(d.get("client_name") or d.get("client") or "")
+    return out
+
+
+def normalize_doc_request(doc: dict) -> dict:
+    """Normalize legacy `saas_api.py` (`client`) and Professional (`client_id`, `client_name`) doc requests."""
+    d = dict(doc or {})
+    out = dict(d)
+    if "_id" in out and "id" not in out:
+        out["id"] = str(out["_id"])
+    out["client_id"] = str(d.get("client_id") or "")
+    out["client_name"] = str(d.get("client_name") or d.get("client") or "")
+    out["status"] = str(d.get("status") or "requested")
+    out["items"] = list(d.get("items") or [])
+    return out
+
+
 def practice_attention_center(clients: list, tasks: list, reviews: list, doc_requests: list, fee_invoices: list) -> dict:
     """Comprehensive practice intelligence screen: urgent matters needing partner attention."""
     today = date.today().isoformat()
+    norm_clients = [normalize_client(c) for c in (clients or [])]
+    norm_tasks = [normalize_task(t) for t in (tasks or [])]
+    norm_reviews = [normalize_review(r) for r in (reviews or [])]
+    norm_docreqs = [normalize_doc_request(d) for d in (doc_requests or [])]
     urgent_items = []
 
     # 1. Overdue statutory tasks
-    for t in tasks:
-        if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED") and t.get("due_date", "") < today:
-            urgent_items.append({
-                "type": "OVERDUE_TASK",
-                "title": t.get("title"),
-                "client_name": t.get("client_name"),
-                "due_date": t.get("due_date"),
-                "assigned_to": t.get("assigned_to"),
-                "urgency": "CRITICAL",
-            })
+    overdue_tasks_list = [
+        t for t in norm_tasks
+        if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED")
+        and bool(t.get("due_date"))
+        and t["due_date"] < today
+    ]
+    for t in overdue_tasks_list:
+        urgent_items.append({
+            "type": "OVERDUE_TASK",
+            "title": t.get("title"),
+            "client_name": t.get("client_name"),
+            "due_date": t.get("due_date"),
+            "assigned_to": t.get("assigned_to"),
+            "urgency": "CRITICAL",
+        })
 
     # 2. Pending reviews waiting for partner sign-off
-    for r in reviews:
-        if r.get("status") in ("UNDER_REVIEW", "PREPARED", "needs_review", "accountant", "ca"):
-            urgent_items.append({
-                "type": "PENDING_REVIEW",
-                "title": r.get("title") or r.get("entity", "Task Review"),
-                "client_name": r.get("client_name"),
-                "reviewer": r.get("reviewer"),
-                "urgency": "HIGH",
-            })
+    pending_reviews_list = [
+        r for r in norm_reviews
+        if r.get("status") in ("UNDER_REVIEW", "PREPARED", "needs_review", "accountant", "ca")
+    ]
+    for r in pending_reviews_list:
+        urgent_items.append({
+            "type": "PENDING_REVIEW",
+            "title": r.get("title") or r.get("entity", "Task Review"),
+            "client_name": r.get("client_name"),
+            "reviewer": r.get("reviewer"),
+            "urgency": "HIGH",
+        })
 
     # 3. Overdue fees > 60 days
-    fee_ageing = calculate_fee_ageing(fee_invoices)
-    if fee_ageing["buckets"]["60_plus"] if "60_plus" in fee_ageing["buckets"] else fee_ageing["buckets"]["90_plus"] > 0:
+    fee_ageing = calculate_fee_ageing(fee_invoices or [])
+    buckets = fee_ageing["buckets"]
+    overdue_60_plus = round(float(buckets.get("61_90", 0.0)) + float(buckets.get("90_plus", 0.0)), 2)
+    if overdue_60_plus > 0:
         urgent_items.append({
             "type": "OVERDUE_FEES",
-            "title": f"Outstanding Fees > 60 Days: ₹{fee_ageing['buckets']['90_plus']:,.2f}",
+            "title": f"Outstanding Fees > 60 Days: ₹{overdue_60_plus:,.2f}",
             "urgency": "MEDIUM",
         })
 
     return {
         "practice_kpis": {
-            "total_clients": len(clients),
-            "active_clients": sum(1 for c in clients if c.get("status") == "active"),
-            "open_tasks": sum(1 for t in tasks if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED")),
-            "overdue_tasks": sum(1 for t in tasks if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED") and t.get("due_date", "") < today),
-            "pending_reviews": sum(1 for r in reviews if r.get("status") in ("UNDER_REVIEW", "PREPARED", "needs_review", "accountant", "ca")),
-            "pending_documents": sum(1 for d in doc_requests if d.get("status") in ("requested", "pending")),
+            "total_clients": len(norm_clients),
+            "active_clients": sum(1 for c in norm_clients if c.get("status") == "active"),
+            "open_tasks": sum(1 for t in norm_tasks if t.get("status") not in ("COMPLETED", "APPROVED", "CANCELLED")),
+            "overdue_tasks": len(overdue_tasks_list),
+            "pending_reviews": len(pending_reviews_list),
+            "pending_documents": sum(1 for d in norm_docreqs if d.get("status") in ("requested", "pending")),
             "total_billed": fee_ageing["total_billed"],
             "total_collected": fee_ageing["total_collected"],
             "total_outstanding": fee_ageing["total_outstanding"],

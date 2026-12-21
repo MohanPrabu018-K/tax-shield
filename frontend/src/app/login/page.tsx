@@ -48,8 +48,11 @@ export default function LoginPage() {
       toast.success('Welcome back!');
       router.push('/dashboard');
     } catch (error: any) {
-      // Demo auto-registration fallback if unknown email
-      if (error?.response?.status === 401) {
+      // Demo auto-registration fallback strictly gated behind env flag (default false in RBAC mode)
+      if (
+        error?.response?.status === 401 &&
+        process.env.NEXT_PUBLIC_ENABLE_DEMO_AUTO_REGISTER === 'true'
+      ) {
         try {
           const name = email.split('@')[0].replace(/[._-]+/g, ' ').trim() || 'Demo User';
           const regData = await api.register({ email, password, name });

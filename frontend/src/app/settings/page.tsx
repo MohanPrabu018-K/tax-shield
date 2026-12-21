@@ -13,6 +13,7 @@ import { PageLoading } from '@/components/ui/State';
 import { User, Shield, Bell, Database, LogOut, Download } from 'lucide-react';
 import { formatDate } from '@/lib/utils';
 import toast from 'react-hot-toast';
+import { MfaSettingsCard } from '@/components/security/MfaSettingsCard';
 
 function PasswordForm() {
   const [oldPw, setOldPw] = useState('');
@@ -318,6 +319,9 @@ export default function SettingsPage() {
                     </ul>
                   </div>
                   <div className="border-t border-gray-100 pt-4">
+                    <MfaSettingsCard />
+                  </div>
+                  <div className="border-t border-gray-100 pt-4">
                     <h3 className="text-lg font-semibold text-gray-900 mb-2">Change password</h3>
                     <PasswordForm />
                   </div>
@@ -325,7 +329,7 @@ export default function SettingsPage() {
                     <h3 className="text-lg font-semibold text-gray-900 mb-2">Sessions</h3>
                     <SessionsPanel />
                   </div>
-                  <p className="text-xs text-gray-400">Two-factor authentication is not shipped yet — deliberately absent here rather than simulated. Password resets use single-use 30-minute tokens.</p>
+                  <p className="text-xs text-gray-400">TOTP Two-Factor Authentication is supported via RFC 6238 authenticator apps with single-use emergency backup codes. Password resets use single-use 30-minute tokens.</p>
                 </div>
               )}
 

@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     BACKUP_SEAL_SECRET: str | None = None
     BACKUP_SEAL_PREVIOUS_SECRETS: str | None = None
     ZERO_COST_POLICY: str = "ENFORCED"
+    # TaxShield Professional settings (Phases 1-12)
+    VAULT_ENCRYPTION_KEY: str = ""
+    DEFAULT_EMAIL_PROVIDER: str = "mock_email"
+    DEFAULT_WHATSAPP_PROVIDER: str = "mock_whatsapp"
+    DEFAULT_PAYMENT_GATEWAY: str = "mock_gateway"
+    ALLOW_DEMO_AUTO_REGISTER: bool = False
+    TAXSHIELD_GSTIN: str = "29AABCT1234F1Z5"
 
     class Config:
         env_file = ".env"

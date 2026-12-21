@@ -201,12 +201,44 @@ async def put_onboarding(body: dict, request: Request,
 
 # ---------------- billing ----------------
 
+def _serialize_billing_invoice(inv: dict) -> dict:
+    return {
+        "id": str(inv.get("_id", "")),
+        "organization_id": str(inv.get("organization_id") or "") if inv.get("organization_id") else None,
+        "user_id": str(inv.get("user_id") or ""),
+        "invoice_number": inv.get("invoice_number"),
+        "plan_id": inv.get("plan_id"),
+        "billing_cycle": inv.get("billing_cycle", "monthly"),
+        "base_amount_paise": int(inv.get("base_amount_paise", 0)),
+        "cgst_paise": int(inv.get("cgst_paise", 0)),
+        "sgst_paise": int(inv.get("sgst_paise", 0)),
+        "igst_paise": int(inv.get("igst_paise", 0)),
+        "total_paise": int(inv.get("total_paise", 0)),
+        "sac_code": inv.get("sac_code", C.SAAS_SAC_CODE),
+        "taxshield_gstin": inv.get("taxshield_gstin"),
+        "customer_gstin": inv.get("customer_gstin", ""),
+        "inter_state": bool(inv.get("inter_state", False)),
+        "provider": inv.get("provider"),
+        "gateway_txn_ref": inv.get("gateway_txn_ref"),
+        "status": inv.get("status"),
+        "issued_at": str(inv.get("issued_at")),
+    }
+
+
+def _guard_no_card_fields(body: dict) -> None:
+    try:
+        C.reject_card_fields(body)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
 @router.get("/billing/plans")
 async def plans():
     """Public: plan catalogue for the marketing/pricing page."""
     return {"plans": [
-        {"id": pid, "name": p["name"], "price_inr": p["price_inr"],
-         "interval": p["interval"], "features": p["features"], "limits": p["limits"]}
+        {"id": pid, "name": p["name"], "canonical_tier": C.canonical_tier(pid),
+         "price_inr": p["price_inr"], "interval": p["interval"],
+         "features": p["features"], "limits": p["limits"]}
         for pid, p in C.PLANS.items()]}
 
 
@@ -217,6 +249,7 @@ async def subscription(current_user: User = Depends(get_current_active_user)):
     return {"plan": sub["plan"], "status": sub["status"],
             "trial_ends_at": sub.get("trial_ends_at"),
             "current_period_end": sub.get("current_period_end"),
+            "pending_downgrade_plan": sub.get("pending_downgrade_plan"),
             "provider": sub.get("provider", "manual")}
 
 
@@ -243,36 +276,328 @@ def _touch(sub: dict, event: str, plan: str | None = None) -> dict:
 @router.post("/billing/checkout")
 async def checkout(body: dict, request: Request,
                    current_user: User = Depends(get_current_active_user)):
-    plan_id = body.get("plan", "")
+    _guard_no_card_fields(body)
+    raw_plan = (body.get("plan") or "").strip().lower()
     provider_key = body.get("provider", "manual")
-    if plan_id not in C.PLANS:
+    if raw_plan not in C.PLANS:
         raise HTTPException(status_code=422, detail="Unknown plan")
-    if provider_key not in ("manual", "test"):
+    if provider_key not in ("manual", "test", "mock_gateway"):
         raise HTTPException(status_code=422, detail="Unknown provider")
+    plan_id = raw_plan
+    billing_cycle = body.get("billing_cycle", "monthly")
+    if billing_cycle not in ("monthly", "annual"):
+        raise HTTPException(status_code=422, detail="billing_cycle must be monthly or annual")
+    customer_gstin = (body.get("customer_gstin") or "").strip().upper()
+
     db = await get_database()
-    sub = await C.get_subscription(db, current_user.id)
+    org = await C.resolve_organization(db, current_user.id)
+    org_id = org["_id"] if org else None
+    sub = await C.get_subscription(db, current_user.id, organization_id=org_id)
     prov = C.provider_for(provider_key)
-    res = prov.checkout(sub, plan_id)
+    if provider_key == "mock_gateway":
+        res = prov.checkout(sub, plan_id, payload=body)
+    else:
+        res = prov.checkout(sub, plan_id)
+
+    period_days = 365 if billing_cycle == "annual" else 30
+    invoice_doc = None
     if res["status"] in ("pending_activation",):
         sub["status"] = "TRIAL" if plan_id != "free" else "ACTIVE"
         sub["provider"] = provider_key
         if plan_id != "free":
             sub["trial_ends_at"] = datetime.utcnow() + timedelta(days=C.TRIAL_DAYS)
         sub["pending_plan"] = plan_id
-    elif res["status"] == "test_activated":
+    elif res["status"] in ("test_activated", "mock_gateway_paid"):
         sub["plan"] = plan_id
         sub["status"] = "ACTIVE"
-        sub["provider"] = "test"
-        sub["current_period_end"] = datetime.utcnow() + timedelta(days=30)
+        sub["provider"] = provider_key
+        sub["explicit_plan"] = True
+        sub["pending_downgrade_plan"] = None
+        sub["current_period_end"] = datetime.utcnow() + timedelta(days=period_days)
+        if C.get_plan(plan_id)["price_inr"] > 0:
+            invoice_doc = await C.issue_billing_invoice(
+                db,
+                current_user.id,
+                org_id,
+                plan_id=plan_id,
+                billing_cycle=billing_cycle,
+                customer_gstin=customer_gstin,
+                provider=provider_key,
+                gateway_txn_ref=res.get("gateway_txn_ref", ""),
+                status="PAID",
+            )
     _touch(sub, f"checkout:{res['status']}", plan_id)
     await db.subscriptions.replace_one({"_id": sub["_id"]}, sub)
-    await log_event("BILLING_CHECKOUT", user_id=current_user.id,
+    await log_event("BILLING_CHECKOUT", user_id=current_user.id, organization_id=org_id,
                     meta={"plan": plan_id, "result": res["status"]}, request_id=_rid(request))
+    if invoice_doc:
+        await log_event("BILLING_INVOICE_ISSUED", user_id=current_user.id, organization_id=org_id,
+                        obj=invoice_doc["invoice_number"],
+                        meta={"plan": plan_id, "total_paise": invoice_doc["total_paise"]},
+                        request_id=_rid(request))
     await C.notify(db, current_user.id, "Subscription update",
                    f"Plan {plan_id}: {res.get('message', res['status'])}",
                    "billing", "info", "/billing")
-    return {"result": res["status"], "message": res.get("message", ""),
-            "test_adapter": provider_key == "test"}
+    out = {"result": res["status"], "message": res.get("message", ""),
+           "test_adapter": provider_key == "test"}
+    if res.get("gateway_txn_ref"):
+        out["gateway_txn_ref"] = res["gateway_txn_ref"]
+    if invoice_doc:
+        out["invoice"] = _serialize_billing_invoice(invoice_doc)
+    return out
+
+
+@router.post("/billing/upgrade")
+async def upgrade_plan(body: dict, request: Request,
+                       current_user: User = Depends(get_current_active_user)):
+    """Upgrade subscription immediately, issue sequential GST invoice via payment gateway."""
+    _guard_no_card_fields(body)
+    raw_plan = (body.get("plan") or body.get("plan_id") or "").strip().lower()
+    if raw_plan not in C.PLANS or raw_plan == "free":
+        raise HTTPException(status_code=422, detail="Upgrade requires a valid paid plan")
+    provider_key = body.get("provider", settings.DEFAULT_PAYMENT_GATEWAY or "mock_gateway")
+    if provider_key not in ("mock_gateway", "test", "manual"):
+        raise HTTPException(status_code=422, detail="Unknown payment provider")
+    billing_cycle = body.get("billing_cycle", "monthly")
+    if billing_cycle not in ("monthly", "annual"):
+        raise HTTPException(status_code=422, detail="billing_cycle must be monthly or annual")
+    customer_gstin = (body.get("customer_gstin") or "").strip().upper()
+
+    db = await get_database()
+    org = await C.resolve_organization(db, current_user.id)
+    org_id = org["_id"] if org else None
+    sub = await C.get_subscription(db, current_user.id, organization_id=org_id)
+    current_plan = C._effective_plan(sub)
+    if C.PLAN_RANK.get(raw_plan, 0) < C.PLAN_RANK.get(current_plan, 0):
+        raise HTTPException(
+            status_code=422,
+            detail="Target plan is lower than current plan; use /api/billing/downgrade instead.",
+        )
+
+    prov = C.provider_for(provider_key)
+    res = prov.checkout(sub, raw_plan, payload=body) if provider_key == "mock_gateway" else prov.checkout(sub, raw_plan)
+    period_days = 365 if billing_cycle == "annual" else 30
+
+    invoice_doc = None
+    if res["status"] in ("mock_gateway_paid", "test_activated"):
+        sub["plan"] = raw_plan
+        sub["status"] = "ACTIVE"
+        sub["provider"] = provider_key
+        sub["explicit_plan"] = True
+        sub["pending_downgrade_plan"] = None
+        sub["current_period_end"] = datetime.utcnow() + timedelta(days=period_days)
+        invoice_doc = await C.issue_billing_invoice(
+            db,
+            current_user.id,
+            org_id,
+            plan_id=raw_plan,
+            billing_cycle=billing_cycle,
+            customer_gstin=customer_gstin,
+            provider=provider_key,
+            gateway_txn_ref=res.get("gateway_txn_ref", ""),
+            status="PAID",
+        )
+    else:
+        sub["pending_plan"] = raw_plan
+        sub["provider"] = provider_key
+        sub["status"] = "TRIAL"
+
+    _touch(sub, "upgraded", raw_plan)
+    await db.subscriptions.replace_one({"_id": sub["_id"]}, sub)
+    await log_event(
+        "BILLING_PLAN_CHANGED",
+        user_id=current_user.id,
+        organization_id=org_id,
+        meta={"action": "upgrade", "from": current_plan, "to": raw_plan, "provider": provider_key},
+        request_id=_rid(request),
+    )
+    if invoice_doc:
+        await log_event(
+            "BILLING_INVOICE_ISSUED",
+            user_id=current_user.id,
+            organization_id=org_id,
+            obj=invoice_doc["invoice_number"],
+            meta={"plan": raw_plan, "total_paise": invoice_doc["total_paise"]},
+            request_id=_rid(request),
+        )
+    return {
+        "message": f"Upgraded to {C.get_plan(raw_plan)['name']}",
+        "plan": sub["plan"],
+        "status": sub["status"],
+        "current_period_end": sub.get("current_period_end"),
+        "provider_result": res["status"],
+        "invoice": _serialize_billing_invoice(invoice_doc) if invoice_doc else None,
+    }
+
+
+@router.post("/billing/downgrade")
+async def downgrade_plan(body: dict, request: Request,
+                         current_user: User = Depends(get_current_active_user)):
+    """Non-destructive downgrade: NEVER deletes existing clients, seats, or records."""
+    raw_plan = (body.get("plan") or body.get("plan_id") or "").strip().lower()
+    if raw_plan not in C.PLANS:
+        raise HTTPException(status_code=422, detail="Unknown plan")
+    effective = body.get("effective", "period_end")
+    if effective not in ("period_end", "immediate"):
+        raise HTTPException(status_code=422, detail="effective must be period_end or immediate")
+
+    db = await get_database()
+    org = await C.resolve_organization(db, current_user.id)
+    org_id = org["_id"] if org else None
+    sub = await C.get_subscription(db, current_user.id, organization_id=org_id)
+    current_plan = C._effective_plan(sub)
+    if C.PLAN_RANK.get(raw_plan, 0) > C.PLAN_RANK.get(current_plan, 0):
+        raise HTTPException(
+            status_code=422,
+            detail="Target plan is higher than current plan; use /api/billing/upgrade instead.",
+        )
+
+    ent = await C.entitlement(db, current_user.id, organization_id=org_id)
+    target_limits = C.get_plan(raw_plan)["limits"]
+    over_limit_warnings = []
+    for k in ("clients", "seats", "transactions", "documents", "invoices"):
+        cur_val = ent["usage"].get(k, 0)
+        lim_val = target_limits.get(k)
+        if lim_val is not None and cur_val > lim_val:
+            over_limit_warnings.append(
+                f"{k}: {cur_val} existing records exceed {raw_plan} cap ({lim_val}); "
+                "all existing data is preserved read-only, net-new additions will be blocked."
+            )
+
+    if effective == "immediate":
+        sub["plan"] = raw_plan
+        sub["status"] = "ACTIVE"
+        sub["explicit_plan"] = True
+        sub["pending_downgrade_plan"] = None
+    else:
+        sub["pending_downgrade_plan"] = raw_plan
+
+    _touch(sub, f"downgrade:{effective}", raw_plan)
+    await db.subscriptions.replace_one({"_id": sub["_id"]}, sub)
+    await log_event(
+        "BILLING_PLAN_CHANGED",
+        user_id=current_user.id,
+        organization_id=org_id,
+        meta={"action": "downgrade", "from": current_plan, "to": raw_plan, "effective": effective},
+        request_id=_rid(request),
+    )
+    return {
+        "message": (
+            f"Downgraded immediately to {C.get_plan(raw_plan)['name']}. Existing data preserved."
+            if effective == "immediate"
+            else f"Downgrade to {C.get_plan(raw_plan)['name']} scheduled for end of period. Existing data preserved."
+        ),
+        "plan": sub["plan"],
+        "pending_downgrade_plan": sub.get("pending_downgrade_plan"),
+        "data_preserved": True,
+        "over_limit_warnings": over_limit_warnings,
+    }
+
+
+@router.post("/billing/renew")
+async def renew_subscription(body: dict, request: Request,
+                             current_user: User = Depends(get_current_active_user)):
+    """Renew current subscription period and issue GST billing invoice for paid plans."""
+    _guard_no_card_fields(body)
+    billing_cycle = body.get("billing_cycle", "monthly")
+    if billing_cycle not in ("monthly", "annual"):
+        raise HTTPException(status_code=422, detail="billing_cycle must be monthly or annual")
+    provider_key = body.get("provider", settings.DEFAULT_PAYMENT_GATEWAY or "mock_gateway")
+    if provider_key not in ("mock_gateway", "test", "manual"):
+        raise HTTPException(status_code=422, detail="Unknown payment provider")
+    customer_gstin = (body.get("customer_gstin") or "").strip().upper()
+
+    db = await get_database()
+    org = await C.resolve_organization(db, current_user.id)
+    org_id = org["_id"] if org else None
+    sub = await C.get_subscription(db, current_user.id, organization_id=org_id)
+    plan_id = sub.get("pending_downgrade_plan") or sub.get("plan") or "free"
+    plan = C.get_plan(plan_id)
+
+    now = datetime.utcnow()
+    base_end = C._parse_dt(sub.get("current_period_end"))
+    anchor = base_end if (base_end and base_end > now) else now
+    period_days = 365 if billing_cycle == "annual" else 30
+
+    gateway_txn_ref = ""
+    if plan["price_inr"] > 0 and provider_key in ("mock_gateway", "test"):
+        prov = C.provider_for(provider_key)
+        res = prov.checkout(sub, plan_id, payload=body) if provider_key == "mock_gateway" else prov.checkout(sub, plan_id)
+        gateway_txn_ref = res.get("gateway_txn_ref", "")
+
+    sub["plan"] = plan_id
+    sub["pending_downgrade_plan"] = None
+    sub["status"] = "ACTIVE"
+    sub["provider"] = provider_key
+    sub["explicit_plan"] = True
+    sub["current_period_end"] = anchor + timedelta(days=period_days)
+    _touch(sub, "renewed", plan_id)
+    await db.subscriptions.replace_one({"_id": sub["_id"]}, sub)
+
+    invoice_doc = None
+    if plan["price_inr"] > 0:
+        invoice_doc = await C.issue_billing_invoice(
+            db,
+            current_user.id,
+            org_id,
+            plan_id=plan_id,
+            billing_cycle=billing_cycle,
+            customer_gstin=customer_gstin,
+            provider=provider_key,
+            gateway_txn_ref=gateway_txn_ref,
+            status="PAID" if provider_key in ("mock_gateway", "test") else "PENDING",
+        )
+        await log_event(
+            "BILLING_INVOICE_ISSUED",
+            user_id=current_user.id,
+            organization_id=org_id,
+            obj=invoice_doc["invoice_number"],
+            meta={"plan": plan_id, "total_paise": invoice_doc["total_paise"]},
+            request_id=_rid(request),
+        )
+
+    await log_event(
+        "BILLING_RENEWED",
+        user_id=current_user.id,
+        organization_id=org_id,
+        meta={"plan": plan_id, "billing_cycle": billing_cycle},
+        request_id=_rid(request),
+    )
+    return {
+        "message": f"Subscription renewed for {plan['name']} ({billing_cycle})",
+        "plan": sub["plan"],
+        "status": sub["status"],
+        "current_period_end": sub["current_period_end"],
+        "invoice": _serialize_billing_invoice(invoice_doc) if invoice_doc else None,
+    }
+
+
+@router.get("/billing/invoices")
+async def list_billing_invoices(current_user: User = Depends(get_current_active_user),
+                                skip: Optional[int] = None, limit: Optional[int] = None):
+    db = await get_database()
+    org = await C.resolve_organization(db, current_user.id)
+    if org:
+        q = {"$or": [{"organization_id": org["_id"]}, {"user_id": current_user.id}]}
+    else:
+        q = {"user_id": current_user.id}
+    rows = await db.billing_invoices.find(q).sort("issued_at", -1).to_list(None)
+    return {"invoices": [_serialize_billing_invoice(r) for r in paginate(rows, skip, limit)]}
+
+
+@router.get("/billing/invoices/{invoice_id}")
+async def get_billing_invoice(invoice_id: str, current_user: User = Depends(get_current_active_user)):
+    db = await get_database()
+    oid = parse_object_id(invoice_id, "billing_invoice")
+    org = await C.resolve_organization(db, current_user.id)
+    if org:
+        q = {"_id": oid, "$or": [{"organization_id": org["_id"]}, {"user_id": current_user.id}]}
+    else:
+        q = {"_id": oid, "user_id": current_user.id}
+    inv = await db.billing_invoices.find_one(q)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Billing invoice not found")
+    return _serialize_billing_invoice(inv)
 
 
 @router.post("/billing/cancel")
@@ -281,6 +606,7 @@ async def cancel(request: Request, current_user: User = Depends(get_current_acti
     sub = await C.get_subscription(db, current_user.id)
     res = C.provider_for(sub.get("provider", "manual")).cancel(sub)
     sub["status"] = "CANCELLED"
+    sub["explicit_plan"] = True
     _touch(sub, "cancelled")
     await db.subscriptions.replace_one({"_id": sub["_id"]}, sub)
     await log_event("BILLING_CANCELLED", user_id=current_user.id, request_id=_rid(request))
@@ -293,7 +619,7 @@ async def cancel(request: Request, current_user: User = Depends(get_current_acti
 @router.post("/billing/trial/start")
 async def trial_start(body: dict, request: Request,
                       current_user: User = Depends(get_current_active_user)):
-    plan_id = body.get("plan", "starter")
+    plan_id = (body.get("plan") or "starter").strip().lower()
     if plan_id not in C.PLANS or plan_id == "free":
         raise HTTPException(status_code=422, detail="Trial requires a paid plan id")
     db = await get_database()
@@ -303,6 +629,7 @@ async def trial_start(body: dict, request: Request,
     sub["status"] = "TRIAL"
     sub["plan"] = plan_id
     sub["provider"] = "manual"
+    sub["explicit_plan"] = True
     sub["trial_ends_at"] = datetime.utcnow() + timedelta(days=C.TRIAL_DAYS)
     _touch(sub, "trial_started", plan_id)
     await db.subscriptions.replace_one({"_id": sub["_id"]}, sub)

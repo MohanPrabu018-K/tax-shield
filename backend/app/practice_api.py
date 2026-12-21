@@ -13,6 +13,14 @@ from app.auth import get_current_active_user
 from app.database import get_database
 from app.models import User
 from app.pagination import paginate
+from app.rbac import (
+    TenantContext,
+    check_client_access,
+    enforce_maker_checker,
+    get_tenant_context,
+    record_access_log,
+    require_permission,
+)
 from app.validation import parse_object_id
 from app.audit import log_event
 from app import feature_flags as FF
@@ -23,6 +31,32 @@ router = APIRouter()
 
 def _rid(request: Request) -> Optional[str]:
     return getattr(getattr(request, "state", None), "request_id", None)
+
+
+def _tenant_query(ctx: TenantContext, current_user: User) -> dict:
+    return {
+        "$or": [
+            {"organization_id": ctx.organization_id},
+            {"organization_id": str(ctx.organization_id)},
+            {"organization_id": None, "user_id": current_user.id},
+        ]
+    }
+
+
+def _client_scope_filter(ctx: TenantContext, *, id_field: str = "client_id") -> Optional[dict]:
+    if ctx.is_firm_wide():
+        return None
+    if id_field == "_id":
+        oids = [ObjectId(c) for c in ctx.assigned_client_ids if ObjectId.is_valid(c)]
+        return {"_id": {"$in": oids}}
+    return {id_field: {"$in": ctx.assigned_client_ids}}
+
+
+def _merge_filter(base: dict, extra: Optional[dict] = None, extra2: Optional[dict] = None) -> dict:
+    parts = [p for p in (base, extra, extra2) if p]
+    if len(parts) == 1:
+        return parts[0]
+    return {"$and": parts}
 
 
 def doc(d: dict) -> dict:
@@ -51,40 +85,71 @@ def doc(d: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/profile")
-async def get_practice_profile(current_user: User = Depends(get_current_active_user)):
+async def get_practice_profile(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+):
     db = await get_database()
-    prof = await db.practice_profiles.find_one({"user_id": current_user.id})
+    prof = await db.practice_profiles.find_one(
+        {
+            "$or": [
+                {"organization_id": ctx.organization_id},
+                {"organization_id": str(ctx.organization_id)},
+                {"user_id": current_user.id},
+                {"user_id": str(current_user.id)},
+            ]
+        }
+    )
     if not prof:
         # Default starting profile
         return {
-            "firm_name": current_user.name or "My CA Practice",
+            "firm_name": ctx.organization_name or current_user.name or "My CA Practice",
             "firm_type": "proprietorship",
             "is_onboarded": False,
             "services": [s["code"] for s in P.DEFAULT_SERVICE_CATALOG],
             "departments": ["Direct Tax", "GST", "Audit", "Accounting"],
             "partners": [{"name": current_user.name, "role": "Partner"}],
             "staff": [],
+            "organization_id": ctx.organization_id_str,
         }
     return doc(prof)
 
 
 @router.post("/practice/profile")
-async def save_practice_profile(body: dict, request: Request, current_user: User = Depends(get_current_active_user)):
+async def save_practice_profile(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("firm:manage_settings")),
+):
     try:
         validated = P.build_practice_profile(body)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
     db = await get_database()
-    validated["user_id"] = str(current_user.id)
+    validated["user_id"] = current_user.id
+    validated["organization_id"] = ctx.organization_id
     validated["updated_at"] = datetime.now(timezone.utc).isoformat()
 
     await db.practice_profiles.update_one(
-        {"user_id": current_user.id},
+        {
+            "$or": [
+                {"organization_id": ctx.organization_id},
+                {"organization_id": str(ctx.organization_id)},
+                {"user_id": current_user.id},
+                {"user_id": str(current_user.id)},
+            ]
+        },
         {"$set": validated},
-        upsert=True
+        upsert=True,
     )
-    await log_event("practice.profile_updated", user_id=current_user.id, request_id=_rid(request))
+    await log_event(
+        "practice.profile_updated",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        request_id=_rid(request),
+    )
     return {"message": "Practice profile saved successfully", "profile": doc(validated)}
 
 
@@ -93,20 +158,31 @@ async def save_practice_profile(body: dict, request: Request, current_user: User
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/dashboard")
-async def get_practice_dashboard(current_user: User = Depends(get_current_active_user)):
+async def get_practice_dashboard(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+):
     db = await get_database()
-    clients = await db.clients.find({"user_id": current_user.id}).to_list(None)
-    tasks = await db.tasks.find({"user_id": current_user.id}).to_list(None)
-    reviews = await db.reviews.find({"user_id": current_user.id}).to_list(None)
-    doc_requests = await db.doc_requests.find({"user_id": current_user.id}).to_list(None)
-    invoices = await db.practice_invoices.find({"user_id": current_user.id}).to_list(None)
+    tq = _tenant_query(ctx, current_user)
+    c_scope = _client_scope_filter(ctx, id_field="_id")
+    rel_scope = _client_scope_filter(ctx, id_field="client_id")
+
+    clients = await db.clients.find(_merge_filter(tq, c_scope)).to_list(None)
+    tasks = await db.tasks.find(_merge_filter(tq, rel_scope)).to_list(None)
+    reviews = await db.reviews.find(_merge_filter(tq, rel_scope)).to_list(None)
+    doc_requests = await db.doc_requests.find(_merge_filter(tq, rel_scope)).to_list(None)
+    invoices = (
+        await db.practice_invoices.find(_merge_filter(tq, rel_scope)).to_list(None)
+        if ctx.has_permission("practice_finance:read")
+        else []
+    )
 
     attention = P.practice_attention_center(
         [doc(c) for c in clients],
         [doc(t) for t in tasks],
         [doc(r) for r in reviews],
         [doc(d) for d in doc_requests],
-        [doc(i) for i in invoices]
+        [doc(i) for i in invoices],
     )
     return attention
 
@@ -118,6 +194,7 @@ async def get_practice_dashboard(current_user: User = Depends(get_current_active
 @router.get("/practice/clients")
 async def list_practice_clients(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
     tag: Optional[str] = None,
     entity_type: Optional[str] = None,
     search: Optional[str] = None,
@@ -125,7 +202,7 @@ async def list_practice_clients(
     limit: Optional[int] = None,
 ):
     db = await get_database()
-    q: dict = {"user_id": current_user.id}
+    q: dict = {}
     if tag:
         q["tags"] = tag
     if entity_type:
@@ -133,12 +210,18 @@ async def list_practice_clients(
     if search:
         q["name"] = {"$regex": search, "$options": "i"}
 
-    rows = await db.clients.find(q).sort("name", 1).to_list(None)
-    return [doc(r) for r in paginate(rows, skip, limit)]
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx, id_field="_id"), q or None)
+    rows = await db.clients.find(full_q).sort("name", 1).to_list(None)
+    return [P.normalize_client(doc(r)) for r in paginate(rows, skip, limit)]
 
 
 @router.post("/practice/clients")
-async def create_practice_client(body: dict, request: Request, current_user: User = Depends(get_current_active_user)):
+async def create_practice_client(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:write")),
+):
     try:
         validated = P.validate_client_record(body)
     except ValueError as e:
@@ -146,37 +229,57 @@ async def create_practice_client(body: dict, request: Request, current_user: Use
 
     db = await get_database()
     from app.commerce import check_limit
-    await check_limit(db, current_user.id, "clients")
+    await check_limit(db, current_user.id, "clients", organization_id=ctx.organization_id)
 
     validated["user_id"] = current_user.id
+    validated["organization_id"] = ctx.organization_id
+    validated["branch_id"] = body.get("branch_id") or ctx.branch_id
     r = await db.clients.insert_one(validated)
     validated["_id"] = r.inserted_id
 
-    await log_event("client.created", user_id=current_user.id, obj=f"client:{r.inserted_id}", request_id=_rid(request))
+    await log_event(
+        "client.created",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"client:{r.inserted_id}",
+        request_id=_rid(request),
+    )
     return doc(validated)
 
 
 @router.get("/practice/clients/{cid}/360")
-async def get_client_360_profile(cid: str, current_user: User = Depends(get_current_active_user)):
+async def get_client_360_profile(
+    cid: str,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+):
     db = await get_database()
-    client = await db.clients.find_one({"_id": parse_object_id(cid, "client"), "user_id": current_user.id})
+    await check_client_access(db, ctx, cid, request=request, email=current_user.email)
+    tq = _tenant_query(ctx, current_user)
+    client = await db.clients.find_one(_merge_filter({"_id": parse_object_id(cid, "client")}, tq))
     if not client:
         raise HTTPException(status_code=404, detail="Client not found")
 
-    client_d = doc(client)
-    # Gather related artifacts
-    tasks = await db.tasks.find({"user_id": current_user.id, "client_id": cid}).to_list(None)
-    doc_requests = await db.doc_requests.find({"user_id": current_user.id, "client_id": cid}).to_list(None)
-    engagements = await db.engagements.find({"user_id": current_user.id, "client_id": cid}).to_list(None)
-    invoices = await db.practice_invoices.find({"user_id": current_user.id, "client_id": cid}).to_list(None)
+    client_d = P.normalize_client(doc(client))
+    tasks = await db.tasks.find(_merge_filter({"client_id": cid}, tq)).to_list(None)
+    doc_requests = await db.doc_requests.find(_merge_filter({"client_id": cid}, tq)).to_list(None)
+    engagements = await db.engagements.find(_merge_filter({"client_id": cid}, tq)).to_list(None)
+    invoices = (
+        await db.practice_invoices.find(_merge_filter({"client_id": cid}, tq)).to_list(None)
+        if ctx.has_permission("practice_finance:read")
+        else []
+    )
 
-    risk = P.compute_client_risk(client_d, [doc(t) for t in tasks], [doc(d) for d in doc_requests])
+    norm_tasks = [P.normalize_task(doc(t)) for t in tasks]
+    norm_docreqs = [P.normalize_doc_request(doc(d)) for d in doc_requests]
+    risk = P.compute_client_risk(client_d, norm_tasks, norm_docreqs)
 
     return {
         "client": client_d,
         "risk": risk,
-        "tasks": [doc(t) for t in tasks],
-        "doc_requests": [doc(d) for d in doc_requests],
+        "tasks": norm_tasks,
+        "doc_requests": norm_docreqs,
         "engagements": [doc(e) for e in engagements],
         "invoices": [doc(i) for i in invoices],
     }
@@ -187,20 +290,31 @@ async def get_client_360_profile(cid: str, current_user: User = Depends(get_curr
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/leads")
-async def list_leads(current_user: User = Depends(get_current_active_user)):
+async def list_leads(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+):
+    if ctx.role in ("client", "viewer"):
+        raise HTTPException(status_code=403, detail="Forbidden: CRM leads are restricted to practice staff")
     db = await get_database()
-    rows = await db.leads.find({"user_id": current_user.id}).sort("created_at", -1).to_list(None)
+    rows = await db.leads.find(_tenant_query(ctx, current_user)).sort("created_at", -1).to_list(None)
     return [doc(r) for r in rows]
 
 
 @router.post("/practice/leads")
-async def create_lead(body: dict, current_user: User = Depends(get_current_active_user)):
+async def create_lead(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:write")),
+):
     name = (body.get("contact_name") or body.get("name") or "").strip()
     if not name:
         raise HTTPException(status_code=422, detail="Contact or entity name is required")
 
     lead = {
         "user_id": current_user.id,
+        "organization_id": ctx.organization_id,
+        "branch_id": body.get("branch_id") or ctx.branch_id,
         "contact_name": name,
         "entity_name": (body.get("entity_name") or name).strip(),
         "phone": (body.get("phone") or "").strip(),
@@ -223,13 +337,27 @@ async def create_lead(body: dict, current_user: User = Depends(get_current_activ
 
 
 @router.patch("/practice/leads/{lid}/stage")
-async def update_lead_stage(lid: str, body: dict, current_user: User = Depends(get_current_active_user)):
+async def update_lead_stage(
+    lid: str,
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:write")),
+):
     target_stage = body.get("stage")
     if not target_stage:
         raise HTTPException(status_code=422, detail="stage is required")
 
     db = await get_database()
-    lead = await db.leads.find_one({"_id": parse_object_id(lid, "lead"), "user_id": current_user.id})
+    lead = await db.leads.find_one(
+        {
+            "_id": parse_object_id(lid, "lead"),
+            "$or": [
+                {"organization_id": ctx.organization_id},
+                {"organization_id": str(ctx.organization_id)},
+                {"organization_id": None, "user_id": current_user.id},
+            ],
+        }
+    )
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -243,9 +371,22 @@ async def update_lead_stage(lid: str, body: dict, current_user: User = Depends(g
 
 
 @router.post("/practice/leads/{lid}/convert")
-async def convert_lead_endpoint(lid: str, current_user: User = Depends(get_current_active_user)):
+async def convert_lead_endpoint(
+    lid: str,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:write")),
+):
     db = await get_database()
-    lead = await db.leads.find_one({"_id": parse_object_id(lid, "lead"), "user_id": current_user.id})
+    lead = await db.leads.find_one(
+        {
+            "_id": parse_object_id(lid, "lead"),
+            "$or": [
+                {"organization_id": ctx.organization_id},
+                {"organization_id": str(ctx.organization_id)},
+                {"organization_id": None, "user_id": current_user.id},
+            ],
+        }
+    )
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -256,6 +397,8 @@ async def convert_lead_endpoint(lid: str, current_user: User = Depends(get_curre
         raise HTTPException(status_code=422, detail=str(e))
 
     client_data["user_id"] = current_user.id
+    client_data["organization_id"] = ctx.organization_id
+    client_data["branch_id"] = lead.get("branch_id") or ctx.branch_id
     r = await db.clients.insert_one(client_data)
     client_data["_id"] = r.inserted_id
 
@@ -269,31 +412,50 @@ async def convert_lead_endpoint(lid: str, current_user: User = Depends(get_curre
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/services")
-async def get_service_catalog(current_user: User = Depends(get_current_active_user)):
+async def get_service_catalog(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+):
     db = await get_database()
-    custom = await db.practice_services.find({"user_id": current_user.id}).to_list(None)
+    custom = await db.practice_services.find(_tenant_query(ctx, current_user)).to_list(None)
     if not custom:
         return P.DEFAULT_SERVICE_CATALOG
     return [doc(s) for s in custom]
 
 
 @router.get("/practice/engagements")
-async def list_engagements(current_user: User = Depends(get_current_active_user), client_id: Optional[str] = None):
+async def list_engagements(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+    client_id: Optional[str] = None,
+):
     db = await get_database()
-    q: dict = {"user_id": current_user.id}
     if client_id:
-        q["client_id"] = client_id
-    rows = await db.engagements.find(q).sort("created_at", -1).to_list(None)
+        await check_client_access(db, ctx, client_id, request=request, email=current_user.email)
+    q: dict = {"client_id": client_id} if client_id else {}
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx), q or None)
+    rows = await db.engagements.find(full_q).sort("created_at", -1).to_list(None)
     return [doc(r) for r in rows]
 
 
 @router.post("/practice/engagements")
-async def create_engagement(body: dict, current_user: User = Depends(get_current_active_user)):
+async def create_engagement(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:write")),
+):
     if not body.get("client_id") or not body.get("service_name"):
         raise HTTPException(status_code=422, detail="client_id and service_name are required")
 
+    db = await get_database()
+    await check_client_access(db, ctx, str(body["client_id"]), request=request, email=current_user.email)
+
     eng = {
         "user_id": current_user.id,
+        "organization_id": ctx.organization_id,
+        "branch_id": body.get("branch_id") or ctx.branch_id,
         "engagement_code": f"ENG-{datetime.now(timezone.utc).strftime('%Y')}-{str(ObjectId())[:4].upper()}",
         "client_id": str(body["client_id"]),
         "client_name": (body.get("client_name") or "").strip(),
@@ -310,7 +472,6 @@ async def create_engagement(body: dict, current_user: User = Depends(get_current
         "status": body.get("status", "in_progress"),
         "created_at": datetime.now(timezone.utc),
     }
-    db = await get_database()
     r = await db.engagements.insert_one(eng)
     eng["_id"] = r.inserted_id
     return doc(eng)
@@ -321,16 +482,23 @@ async def create_engagement(body: dict, current_user: User = Depends(get_current
 # ---------------------------------------------------------------------------
 
 @router.post("/practice/workflows/generate-recurring")
-async def generate_compliance_tasks_endpoint(body: dict, current_user: User = Depends(get_current_active_user)):
+async def generate_compliance_tasks_endpoint(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:write")),
+):
     period_month = body.get("period_month") or datetime.now(timezone.utc).strftime("%Y-%m")
     db = await get_database()
-    clients = await db.clients.find({"user_id": current_user.id, "status": "active"}).to_list(None)
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx, id_field="_id"), {"status": "active"})
+    clients = await db.clients.find(full_q).to_list(None)
 
     generated = P.generate_recurring_compliance_tasks([doc(c) for c in clients], period_month=period_month)
 
     if generated:
         for t in generated:
             t["user_id"] = current_user.id
+            t["organization_id"] = ctx.organization_id
+            t["preparer_user_id"] = str(current_user.id)
             t["created_at"] = datetime.now(timezone.utc)
         await db.tasks.insert_many(generated)
 
@@ -343,13 +511,17 @@ async def generate_compliance_tasks_endpoint(body: dict, current_user: User = De
 
 @router.get("/practice/tasks")
 async def list_professional_tasks(
+    request: Request,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:read")),
     client_id: Optional[str] = None,
     status: Optional[str] = None,
     priority: Optional[str] = None,
 ):
     db = await get_database()
-    q: dict = {"user_id": current_user.id}
+    if client_id:
+        await check_client_access(db, ctx, client_id, request=request, email=current_user.email)
+    q: dict = {}
     if client_id:
         q["client_id"] = client_id
     if status:
@@ -357,18 +529,33 @@ async def list_professional_tasks(
     if priority:
         q["priority"] = priority
 
-    rows = await db.tasks.find(q).sort("due_date", 1).to_list(None)
-    return [doc(r) for r in rows]
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx), q or None)
+    rows = await db.tasks.find(full_q).sort("due_date", 1).to_list(None)
+    return [P.normalize_task(doc(r)) for r in rows]
 
 
 @router.post("/practice/tasks")
-async def create_professional_task(body: dict, current_user: User = Depends(get_current_active_user)):
+async def create_professional_task(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:write")),
+):
     title = (body.get("title") or "").strip()
     if not title:
         raise HTTPException(status_code=422, detail="title is required")
 
+    db = await get_database()
+    if body.get("client_id"):
+        await check_client_access(db, ctx, str(body["client_id"]), request=request, email=current_user.email)
+
+    preparer_uid = str(body.get("preparer_user_id") or body.get("assigned_to_user_id") or current_user.id)
     task = {
         "user_id": current_user.id,
+        "organization_id": ctx.organization_id,
+        "branch_id": body.get("branch_id") or ctx.branch_id,
+        "preparer_user_id": preparer_uid,
+        "created_by_user_id": str(current_user.id),
         "task_code": f"TSK-{str(ObjectId())[:6].upper()}",
         "title": title,
         "client_id": body.get("client_id", ""),
@@ -395,31 +582,63 @@ async def create_professional_task(body: dict, current_user: User = Depends(get_
         }],
         "created_at": datetime.now(timezone.utc),
     }
-    db = await get_database()
     r = await db.tasks.insert_one(task)
     task["_id"] = r.inserted_id
     return doc(task)
 
 
 @router.patch("/practice/tasks/{tid}/transition")
-async def transition_task_endpoint(tid: str, body: dict, current_user: User = Depends(get_current_active_user)):
+async def transition_task_endpoint(
+    tid: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tasks:transition")),
+):
     target_status = body.get("target_status")
     if not target_status:
         raise HTTPException(status_code=422, detail="target_status is required")
 
     db = await get_database()
-    task = await db.tasks.find_one({"_id": parse_object_id(tid, "task"), "user_id": current_user.id})
+    task = await db.tasks.find_one(
+        _merge_filter({"_id": parse_object_id(tid, "task")}, _tenant_query(ctx, current_user))
+    )
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    user_role = getattr(current_user, "role", "partner") or "partner"
-    is_preparer = (task.get("assigned_to") == current_user.name)
+    if task.get("client_id"):
+        await check_client_access(db, ctx, str(task["client_id"]), request=request, email=current_user.email)
+
+    cur_status = P.normalize_task(task)["status"]
+    target_norm = str(target_status).strip().upper()
+    preparer_uid = task.get("preparer_user_id") or task.get("created_by_user_id")
+    is_preparer = (
+        (preparer_uid is not None and str(preparer_uid) == str(current_user.id))
+        or (preparer_uid is None and task.get("assigned_to") == current_user.name)
+    )
+
+    if target_norm == "APPROVED":
+        if not ctx.has_permission("reviews:approve"):
+            await record_access_log(
+                db,
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                email=current_user.email,
+                event="ACCESS_DENIED",
+                request=request,
+                meta={"permission": "reviews:approve", "role": ctx.role, "task_id": tid},
+            )
+            raise HTTPException(
+                status_code=403,
+                detail=f"Forbidden: role '{ctx.role}' lacks permission 'reviews:approve'",
+            )
+        enforce_maker_checker(current_user.id, preparer_uid, label="task")
 
     try:
         new_status = P.transition_task(
-            task.get("status", "NOT_STARTED"),
-            target_status,
-            user_role=user_role,
+            cur_status,
+            target_norm,
+            user_role=ctx.role,
             is_same_user=is_preparer,
             prevent_self_approval=True,
         )
@@ -432,13 +651,38 @@ async def transition_task_endpoint(tid: str, body: dict, current_user: User = De
         "status": new_status,
         "changed_at": datetime.now(timezone.utc).isoformat(),
         "changed_by": current_user.name or "User",
+        "changed_by_user_id": str(current_user.id),
         "notes": body.get("notes", ""),
     }
 
+    patch_fields: dict = {"status": new_status}
+    if new_status in ("IN_PROGRESS", "PREPARED", "REWORK"):
+        patch_fields["preparer_user_id"] = str(current_user.id)
+    if new_status == "APPROVED":
+        patch_fields["approved_by_user_id"] = str(current_user.id)
+        patch_fields["approved_at"] = datetime.now(timezone.utc).isoformat()
+
     await db.tasks.update_one(
         {"_id": task["_id"]},
-        {"$set": {"status": new_status}, "$push": {"history": history_entry}}
+        {"$set": patch_fields, "$push": {"history": history_entry}},
     )
+    await log_event(
+        "TASK_TRANSITIONED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"task:{tid}",
+        meta={"from": cur_status, "to": new_status},
+        request_id=_rid(request),
+    )
+    if new_status == "APPROVED":
+        await log_event(
+            "REVIEW_APPROVED",
+            user_id=current_user.id,
+            organization_id=ctx.organization_id,
+            obj=f"task:{tid}",
+            meta={"preparer_user_id": str(preparer_uid or "")},
+            request_id=_rid(request),
+        )
     return {"message": "Task transitioned successfully", "status": new_status}
 
 
@@ -447,9 +691,15 @@ async def transition_task_endpoint(tid: str, body: dict, current_user: User = De
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/team/workload")
-async def get_team_workload(current_user: User = Depends(get_current_active_user)):
+async def get_team_workload(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("clients:read")),
+):
     db = await get_database()
-    prof = await db.practice_profiles.find_one({"user_id": current_user.id})
+    tq = _tenant_query(ctx, current_user)
+    prof = await db.practice_profiles.find_one(
+        {"$or": [{"organization_id": ctx.organization_id}, {"user_id": current_user.id}, {"user_id": str(current_user.id)}]}
+    )
     staff_list = []
     if prof and "staff" in prof and prof["staff"]:
         staff_list = prof["staff"]
@@ -461,8 +711,8 @@ async def get_team_workload(current_user: User = Depends(get_current_active_user
             {"name": "Tax Specialist", "role": "tax_specialist", "department": "Direct Tax"},
         ]
 
-    tasks = await db.tasks.find({"user_id": current_user.id}).to_list(None)
-    workload = P.calculate_team_workload(staff_list, [doc(t) for t in tasks])
+    tasks = await db.tasks.find(_merge_filter(tq, _client_scope_filter(ctx))).to_list(None)
+    workload = P.calculate_team_workload(staff_list, [P.normalize_task(doc(t)) for t in tasks])
     return {"workload": workload}
 
 
@@ -471,23 +721,41 @@ async def get_team_workload(current_user: User = Depends(get_current_active_user
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/workpapers")
-async def list_workpapers(current_user: User = Depends(get_current_active_user), client_id: Optional[str] = None):
+async def list_workpapers(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:read")),
+    client_id: Optional[str] = None,
+):
     db = await get_database()
-    q: dict = {"user_id": current_user.id}
     if client_id:
-        q["client_id"] = client_id
-    wps = await db.workpapers.find(q).sort("workpaper_code", 1).to_list(None)
+        await check_client_access(db, ctx, client_id, request=request, email=current_user.email)
+    q: dict = {"client_id": client_id} if client_id else {}
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx), q or None)
+    wps = await db.workpapers.find(full_q).sort("workpaper_code", 1).to_list(None)
     return [doc(w) for w in wps]
 
 
 @router.post("/practice/workpapers")
-async def create_workpaper(body: dict, current_user: User = Depends(get_current_active_user)):
+async def create_workpaper(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:write")),
+):
     title = (body.get("title") or "").strip()
     if not title:
         raise HTTPException(status_code=422, detail="title is required")
 
+    db = await get_database()
+    if body.get("client_id"):
+        await check_client_access(db, ctx, str(body["client_id"]), request=request, email=current_user.email)
+
     wp = {
         "user_id": current_user.id,
+        "organization_id": ctx.organization_id,
+        "branch_id": body.get("branch_id") or ctx.branch_id,
+        "preparer_user_id": str(current_user.id),
         "workpaper_code": body.get("workpaper_code") or f"WP-{str(ObjectId())[:6].upper()}",
         "title": title,
         "client_id": body.get("client_id", ""),
@@ -506,20 +774,67 @@ async def create_workpaper(body: dict, current_user: User = Depends(get_current_
         "reviewed_by": body.get("reviewed_by", ""),
         "reviewed_at": None,
     }
-    db = await get_database()
     r = await db.workpapers.insert_one(wp)
     wp["_id"] = r.inserted_id
     return doc(wp)
 
 
-@router.get("/practice/audit/completeness")
-async def get_audit_completeness(current_user: User = Depends(get_current_active_user), client_id: Optional[str] = None):
+@router.patch("/practice/workpapers/{wid}/signoff")
+async def signoff_workpaper(
+    wid: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:signoff")),
+):
     db = await get_database()
-    q: dict = {"user_id": current_user.id}
+    wp = await db.workpapers.find_one(
+        _merge_filter({"_id": parse_object_id(wid, "workpaper")}, _tenant_query(ctx, current_user))
+    )
+    if not wp:
+        raise HTTPException(status_code=404, detail="Workpaper not found")
+    if wp.get("client_id"):
+        await check_client_access(db, ctx, str(wp["client_id"]), request=request, email=current_user.email)
+
+    enforce_maker_checker(current_user.id, wp.get("preparer_user_id"), label="workpaper")
+    now = datetime.now(timezone.utc)
+    await db.workpapers.update_one(
+        {"_id": wp["_id"]},
+        {
+            "$set": {
+                "sign_off_status": "APPROVED",
+                "reviewed_by": current_user.name,
+                "reviewed_by_user_id": str(current_user.id),
+                "reviewed_at": now,
+                "review_notes": body.get("notes", ""),
+            }
+        },
+    )
+    await log_event(
+        "REVIEW_APPROVED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"workpaper:{wid}",
+        meta={"preparer_user_id": str(wp.get("preparer_user_id") or "")},
+        request_id=_rid(request),
+    )
+    return {"message": "Workpaper signed off", "sign_off_status": "APPROVED"}
+
+
+@router.get("/practice/audit/completeness")
+async def get_audit_completeness(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:read")),
+    client_id: Optional[str] = None,
+):
+    db = await get_database()
     if client_id:
-        q["client_id"] = client_id
-    wps = await db.workpapers.find(q).to_list(None)
-    checks = await db.audit_checklists.find(q).to_list(None)
+        await check_client_access(db, ctx, client_id, request=request, email=current_user.email)
+    q: dict = {"client_id": client_id} if client_id else {}
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx), q or None)
+    wps = await db.workpapers.find(full_q).to_list(None)
+    checks = await db.audit_checklists.find(full_q).to_list(None)
     return P.evaluate_audit_completeness([doc(w) for w in wps], [doc(c) for c in checks])
 
 
@@ -528,14 +843,23 @@ async def get_audit_completeness(current_user: User = Depends(get_current_active
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/udin")
-async def list_udins(current_user: User = Depends(get_current_active_user)):
+async def list_udins(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:read")),
+):
     db = await get_database()
-    udins = await db.udin_records.find({"user_id": current_user.id}).sort("created_at", -1).to_list(None)
+    full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx))
+    udins = await db.udin_records.find(full_q).sort("created_at", -1).to_list(None)
     return [doc(u) for u in udins]
 
 
 @router.post("/practice/udin")
-async def record_udin(body: dict, current_user: User = Depends(get_current_active_user)):
+async def record_udin(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("udin:record")),
+):
     udin_str = (body.get("udin") or "").strip().upper()
     if not P.validate_udin_format(udin_str):
         raise HTTPException(
@@ -543,8 +867,14 @@ async def record_udin(body: dict, current_user: User = Depends(get_current_activ
             detail="Invalid ICAI UDIN format. Must be exactly 18 characters: 6-digit CA membership number followed by 12 alphanumeric characters."
         )
 
+    db = await get_database()
+    if body.get("client_id"):
+        await check_client_access(db, ctx, str(body["client_id"]), request=request, email=current_user.email)
+
     rec = {
         "user_id": current_user.id,
+        "organization_id": ctx.organization_id,
+        "client_id": body.get("client_id", ""),
         "udin": udin_str,
         "client_name": body.get("client_name", ""),
         "document_type": body.get("document_type", "Tax Audit Report"),
@@ -554,9 +884,16 @@ async def record_udin(body: dict, current_user: User = Depends(get_current_activ
         "notes": body.get("notes", ""),
         "created_at": datetime.now(timezone.utc),
     }
-    db = await get_database()
     r = await db.udin_records.insert_one(rec)
     rec["_id"] = r.inserted_id
+    await log_event(
+        "UDIN_RECORDED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=udin_str,
+        meta={"client_name": rec["client_name"], "document_type": rec["document_type"]},
+        request_id=_rid(request),
+    )
     return {"message": "UDIN recorded and validated", "udin_record": doc(rec)}
 
 
@@ -565,10 +902,18 @@ async def record_udin(body: dict, current_user: User = Depends(get_current_activ
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/gst/portfolio")
-async def get_gst_portfolio(current_user: User = Depends(get_current_active_user)):
+async def get_gst_portfolio(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("gst:desk")),
+):
     db = await get_database()
-    clients = await db.clients.find({"user_id": current_user.id, "gstin": {"$ne": ""}}).to_list(None)
-    tasks = await db.tasks.find({"user_id": current_user.id, "service_category": "gst"}).to_list(None)
+    tq = _tenant_query(ctx, current_user)
+    clients = await db.clients.find(
+        _merge_filter(tq, _client_scope_filter(ctx, id_field="_id"), {"gstin": {"$ne": ""}})
+    ).to_list(None)
+    tasks = await db.tasks.find(
+        _merge_filter(tq, _client_scope_filter(ctx), {"service_category": "gst"})
+    ).to_list(None)
 
     portfolio = []
     for c in clients:
@@ -591,7 +936,11 @@ async def get_gst_portfolio(current_user: User = Depends(get_current_active_user
 
 
 @router.post("/practice/gst/reconcile-8way")
-async def run_gst_reconciliation(body: dict, current_user: User = Depends(get_current_active_user)):
+async def run_gst_reconciliation(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("gst:desk")),
+):
     books = body.get("books_records") or body.get("books") or []
     portal_2b = body.get("portal_2b_records") or body.get("portal_2b") or []
     tolerance = float(body.get("tolerance", 1.0))
@@ -605,24 +954,39 @@ async def run_gst_reconciliation(body: dict, current_user: User = Depends(get_cu
 # ---------------------------------------------------------------------------
 
 @router.get("/practice/finance/ageing")
-async def get_practice_fee_ageing(current_user: User = Depends(get_current_active_user)):
+async def get_practice_fee_ageing(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("practice_finance:read")),
+):
     db = await get_database()
-    invoices = await db.practice_invoices.find({"user_id": current_user.id}).to_list(None)
+    invoices = await db.practice_invoices.find(_tenant_query(ctx, current_user)).to_list(None)
     return P.calculate_fee_ageing([doc(i) for i in invoices])
 
 
 @router.get("/practice/finance/invoices")
-async def list_practice_invoices(current_user: User = Depends(get_current_active_user)):
+async def list_practice_invoices(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("practice_finance:read")),
+):
     db = await get_database()
-    invoices = await db.practice_invoices.find({"user_id": current_user.id}).sort("created_at", -1).to_list(None)
+    invoices = await db.practice_invoices.find(_tenant_query(ctx, current_user)).sort("created_at", -1).to_list(None)
     return [doc(i) for i in invoices]
 
 
 @router.post("/practice/finance/invoices")
-async def create_practice_invoice(body: dict, current_user: User = Depends(get_current_active_user)):
+async def create_practice_invoice(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("practice_finance:write")),
+):
     client_name = (body.get("client_name") or "").strip()
     if not client_name:
         raise HTTPException(status_code=422, detail="client_name is required")
+
+    db = await get_database()
+    if body.get("client_id"):
+        await check_client_access(db, ctx, str(body["client_id"]), request=request, email=current_user.email)
 
     amount = float(body.get("amount", 0))
     gst_rate = float(body.get("gst_rate", 18.0))
@@ -630,6 +994,8 @@ async def create_practice_invoice(body: dict, current_user: User = Depends(get_c
 
     inv = {
         "user_id": current_user.id,
+        "organization_id": ctx.organization_id,
+        "branch_id": body.get("branch_id") or ctx.branch_id,
         "invoice_number": body.get("invoice_number") or f"PI-{datetime.now(timezone.utc).strftime('%Y%m')}-{str(ObjectId())[:4].upper()}",
         "client_id": body.get("client_id", ""),
         "client_name": client_name,
@@ -645,21 +1011,35 @@ async def create_practice_invoice(body: dict, current_user: User = Depends(get_c
         "due_date": body.get("due_date"),
         "created_at": datetime.now(timezone.utc),
     }
-    db = await get_database()
     r = await db.practice_invoices.insert_one(inv)
     inv["_id"] = r.inserted_id
+    await log_event(
+        "PRACTICE_INVOICE_CREATED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=inv["invoice_number"],
+        meta={"client_name": client_name, "total_amount": inv["total_amount"]},
+        request_id=_rid(request),
+    )
     return doc(inv)
 
 
 @router.post("/practice/finance/receipts")
-async def record_practice_receipt(body: dict, current_user: User = Depends(get_current_active_user)):
+async def record_practice_receipt(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("practice_finance:write")),
+):
     invoice_id = body.get("invoice_id")
     amount = float(body.get("amount", 0))
     if not invoice_id or amount <= 0:
         raise HTTPException(status_code=422, detail="invoice_id and positive amount are required")
 
     db = await get_database()
-    inv = await db.practice_invoices.find_one({"_id": parse_object_id(invoice_id, "invoice"), "user_id": current_user.id})
+    inv = await db.practice_invoices.find_one(
+        _merge_filter({"_id": parse_object_id(invoice_id, "invoice")}, _tenant_query(ctx, current_user))
+    )
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
 
@@ -669,12 +1049,14 @@ async def record_practice_receipt(body: dict, current_user: User = Depends(get_c
 
     await db.practice_invoices.update_one(
         {"_id": inv["_id"]},
-        {"$set": {"paid_amount": new_paid, "status": new_status}}
+        {"$set": {"paid_amount": new_paid, "status": new_status}},
     )
 
     receipt = {
         "user_id": current_user.id,
+        "organization_id": ctx.organization_id,
         "invoice_id": invoice_id,
+        "client_id": inv.get("client_id", ""),
         "client_name": inv.get("client_name"),
         "amount": amount,
         "payment_mode": body.get("payment_mode", "NEFT"),
@@ -682,6 +1064,14 @@ async def record_practice_receipt(body: dict, current_user: User = Depends(get_c
         "receipt_date": datetime.now(timezone.utc),
     }
     await db.practice_receipts.insert_one(receipt)
+    await log_event(
+        "PRACTICE_RECEIPT_RECORDED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=invoice_id,
+        meta={"amount": amount, "status": new_status},
+        request_id=_rid(request),
+    )
     return {"message": "Receipt recorded", "new_paid_amount": new_paid, "status": new_status}
 
 
@@ -690,26 +1080,56 @@ async def record_practice_receipt(body: dict, current_user: User = Depends(get_c
 # ---------------------------------------------------------------------------
 
 @router.get("/portal/dashboard")
-async def get_portal_dashboard(current_user: User = Depends(get_current_active_user)):
-    """Scoped to client entity, returns authorized data without internal auditor notes."""
+async def get_portal_dashboard(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("portal:access")),
+):
+    """Dual-mode portal dashboard: strict client_id isolation for client/viewer, safe firm preview for partners/CA."""
     db = await get_database()
-    # Find client matching user's email or client record
-    client = await db.clients.find_one({"email": current_user.email})
-    if not client:
-        # Fallback view
-        return {
-            "client_name": current_user.name,
-            "assigned_ca": "CA Practice Partner",
-            "pending_documents": [],
-            "compliance_summary": {"gst": "Up to date", "tax": "In progress"},
-            "open_invoices": [],
-        }
+    tq = _tenant_query(ctx, current_user)
+    client = None
+
+    if ctx.role in ("client", "viewer"):
+        target_cid = ctx.client_user_client_id or (ctx.assigned_client_ids[0] if ctx.assigned_client_ids else None)
+        if target_cid and ObjectId.is_valid(target_cid):
+            client = await db.clients.find_one(_merge_filter({"_id": ObjectId(target_cid)}, tq))
+        if not client:
+            client = await db.clients.find_one(_merge_filter({"email": current_user.email}, tq))
+        if not client:
+            await record_access_log(
+                db,
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                email=current_user.email,
+                event="ACCESS_DENIED",
+                request=request,
+                meta={"reason": "unlinked_portal_user"},
+            )
+            raise HTTPException(status_code=403, detail="Portal account is not linked to a client workspace")
+        await check_client_access(db, ctx, str(client["_id"]), request=request, email=current_user.email)
+    else:
+        # Firm staff/owner preview
+        client = await db.clients.find_one(_merge_filter({"email": current_user.email}, tq))
+        if not client:
+            client = await db.clients.find_one(tq)
+        if not client:
+            return {
+                "client_name": current_user.name,
+                "assigned_ca": "CA Practice Partner",
+                "pending_documents": [],
+                "compliance_summary": {"gst": "Up to date", "tax": "In progress"},
+                "open_invoices": [],
+            }
 
     cid = str(client["_id"])
-    doc_requests = await db.doc_requests.find({"client_id": cid, "status": "requested"}).to_list(None)
-    invoices = await db.practice_invoices.find({"client_id": cid, "status": {"$in": ["ISSUED", "PARTIAL"]}}).to_list(None)
+    doc_requests = await db.doc_requests.find(_merge_filter({"client_id": cid, "status": "requested"}, tq)).to_list(None)
+    invoices = await db.practice_invoices.find(
+        _merge_filter({"client_id": cid, "status": {"$in": ["ISSUED", "PARTIAL"]}}, tq)
+    ).to_list(None)
 
     return {
+        "client_id": cid,
         "client_name": client.get("name"),
         "assigned_ca": client.get("responsible_partner", "CA Partner"),
         "assigned_accountant": client.get("assigned_accountant", "Accountant"),
@@ -728,7 +1148,11 @@ async def get_portal_dashboard(current_user: User = Depends(get_current_active_u
 # ---------------------------------------------------------------------------
 
 @router.post("/practice/migration/tally/preview")
-async def preview_tally_xml(body: dict, current_user: User = Depends(get_current_active_user)):
+async def preview_tally_xml(
+    body: dict,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tally:sync")),
+):
     """Preview a Tally Prime XML export before committing import."""
     xml_content = body.get("xml_content", "")
     if not xml_content.strip():
@@ -758,12 +1182,20 @@ async def preview_tally_xml(body: dict, current_user: User = Depends(get_current
 
 
 @router.post("/practice/migration/tally/import")
-async def import_tally_xml(body: dict, current_user: User = Depends(get_current_active_user)):
+async def import_tally_xml(
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("tally:sync")),
+):
     """Import valid Tally Prime XML vouchers and masters for a specific client."""
     client_id = body.get("client_id")
     xml_content = body.get("xml_content", "")
     if not client_id or not xml_content.strip():
         raise HTTPException(status_code=400, detail="client_id and xml_content are required")
+
+    db = await get_database()
+    await check_client_access(db, ctx, str(client_id), request=request, email=current_user.email)
 
     from app.tally_import import parse_tally_xml_masters, parse_tally_xml_vouchers
     try:
@@ -776,13 +1208,13 @@ async def import_tally_xml(body: dict, current_user: User = Depends(get_current_
     if not valid_vouchers and not ledgers:
         return {"message": "No valid vouchers or ledgers to import", "imported_count": 0}
 
-    db = await get_database()
     inserted_count = 0
     now = datetime.now(timezone.utc)
 
     for v in valid_vouchers:
         rec = {
             "user_id": current_user.id,
+            "organization_id": ctx.organization_id,
             "client_id": client_id,
             "source": "tally_xml_import",
             "voucher_type": v["voucher_type"],
@@ -796,8 +1228,13 @@ async def import_tally_xml(body: dict, current_user: User = Depends(get_current_
         await db.journals.insert_one(rec)
         inserted_count += 1
 
-    await log_event("TALLY_XML_IMPORTED", user_id=str(current_user.id),
-                    meta={"client_id": client_id, "count": inserted_count, "warnings": len(warnings)})
+    await log_event(
+        "TALLY_XML_IMPORTED",
+        user_id=str(current_user.id),
+        organization_id=ctx.organization_id,
+        meta={"client_id": client_id, "count": inserted_count, "warnings": len(warnings)},
+        request_id=_rid(request),
+    )
 
     return {
         "message": f"Successfully imported {inserted_count} vouchers from Tally Prime.",

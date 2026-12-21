@@ -1,6 +1,21 @@
 'use client';
 
-export type UserType = 'individual' | 'freelancer' | 'business' | 'accountant' | 'ca' | 'ca_partner' | 'gst_specialist' | 'tax_specialist' | 'audit_staff' | 'client';
+export type UserType =
+  | 'individual'
+  | 'freelancer'
+  | 'business'
+  | 'accountant'
+  | 'ca'
+  | 'ca_partner'
+  | 'firm_owner'
+  | 'managing_partner'
+  | 'manager'
+  | 'gst_specialist'
+  | 'tax_specialist'
+  | 'audit_staff'
+  | 'practice_admin'
+  | 'client'
+  | 'viewer';
 
 export interface WorkspaceProfile {
   userType: UserType;
@@ -33,21 +48,37 @@ export function clearWorkspace() {
   localStorage.removeItem(KEY);
 }
 
-/** Modules shown for a user type. Individuals see a simple product; practices see PRACTICE. */
+/**
+ * Modules shown for a user type in TaxShield Professional.
+ * Phase 1 Simplification: standalone POS (`/pos`), standalone Inventory (`/inventory`),
+ * standalone Intelligence (`/intelligence`), and user-facing Branch Management are
+ * excluded from default navigation (historical data remains preserved on the backend).
+ */
 export function visibleModules(userType: UserType | undefined): Set<string> {
-  const all = new Set(['practice', 'pos', 'inventory', 'gst', 'tds']);
-  if (!userType) return all;
-  if (userType === 'individual' || userType === 'client') {
-    all.delete('practice');
-    all.delete('pos');
-    all.delete('inventory');
+  const practiceCore = new Set([
+    'practice',
+    'clients',
+    'tasks',
+    'gst',
+    'tds',
+    'tax',
+    'accounting',
+    'invoices',
+    'documents',
+    'reports',
+    'tally_companion',
+  ]);
+
+  if (!userType) return practiceCore;
+
+  if (userType === 'individual' || userType === 'freelancer' || userType === 'client' || userType === 'viewer') {
+    return new Set(['portal', 'invoices', 'documents', 'gst', 'tds', 'reports']);
   }
-  if (userType === 'freelancer') {
-    all.delete('practice');
-    all.delete('pos');
-    all.delete('inventory');
+
+  if (userType === 'business') {
+    return new Set(['accounting', 'invoices', 'documents', 'gst', 'tds', 'reports', 'portal']);
   }
-  if (userType === 'business') return all;
-  // accountant / ca / specialists: everything
-  return all;
+
+  // CA / Practice Owner / Partners / Specialists / Accountants / Audit Staff
+  return practiceCore;
 }

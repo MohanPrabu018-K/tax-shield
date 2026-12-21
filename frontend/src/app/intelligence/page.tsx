@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { api } from '@/lib/api';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
@@ -10,9 +11,11 @@ import { PageLoading, EmptyState, ErrorState } from '@/components/ui/State';
 import { Badge } from '@/components/ui/Badge';
 import { useAsync } from '@/lib/useApi';
 import { formatCurrency } from '@/lib/utils';
+import { AlertTriangle, ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function IntelligencePage() {
+  const [showLegacy, setShowLegacy] = useState(false);
   const anomalies = useAsync(() => api.getAnomalies());
   const health = useAsync(() => api.getHealth('2024-25'));
   const [opening, setOpening] = useState('100000');
@@ -38,10 +41,43 @@ export default function IntelligencePage() {
     <DashboardLayout>
       <div className="space-y-6">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Business Intelligence</h2>
-          <p className="text-gray-500 mt-1">Rule-based, reproducible — forecasts always show assumptions</p>
+          <h2 className="text-2xl font-bold text-gray-900">Business Intelligence (Consolidated)</h2>
+          <p className="text-gray-500 mt-1">Risk &amp; anomaly signals now live inside Reconciliation, Audit Workpapers &amp; Financial Reports</p>
         </div>
 
+        <Card className="border-amber-200 bg-amber-50/70">
+          <CardContent className="p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1.5 text-sm text-amber-950">
+                <p className="font-semibold">Standalone Business Health, Cash Forecasting &amp; Anomaly Page is consolidated</p>
+                <p className="text-amber-900/90">
+                  In TaxShield Professional, anomaly detection is surfaced contextually inside <strong>8-Way GST Reconciliation</strong>, <strong>AIS / 26AS Reconciliation</strong>, and <strong>SA 230 Audit Workpapers</strong>, while Tax Readiness &amp; Cash Flow reside in <strong>Financial Reports</strong>. All historical data and APIs remain preserved.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Link href="/practice/gst" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">
+                8-Way GST Recon <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link href="/practice/workpapers" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100">
+                SA 230 Workpapers
+              </Link>
+              <Link href="/ais" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100">
+                AIS / 26AS Recon
+              </Link>
+              <Link href="/reports" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100">
+                Financial Reports
+              </Link>
+              <Button variant="secondary" size="sm" onClick={() => setShowLegacy((v) => !v)}>
+                {showLegacy ? 'Hide Legacy Intelligence Tools' : 'Open Legacy Intelligence Tools (Preserved)'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {showLegacy && (
+        <>
         <div className="grid md:grid-cols-2 gap-6">
           <Card>
             <CardHeader><CardTitle>Financial health {health.data && `· ${health.data.score}/100`}</CardTitle></CardHeader>
@@ -99,6 +135,8 @@ export default function IntelligencePage() {
             )}
           </CardContent>
         </Card>
+        </>
+        )}
       </div>
     </DashboardLayout>
   );

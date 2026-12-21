@@ -8,7 +8,7 @@ Supports:
 - GET   /api/admin/pilot/feedback - Admin feedback review
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -19,6 +19,7 @@ from app.auth import get_current_active_user
 from app.commerce_api import _require_admin
 from app.database import get_database
 from app.models import User
+from app.validation import parse_object_id
 
 router = APIRouter(prefix="/api", tags=["pilot"])
 
@@ -115,17 +116,34 @@ async def register_pilot_firm(body: PilotFirmRegistrationRequest, request: Reque
     r = await db.pilot_firms.insert_one(firm_doc)
     firm_id = str(r.inserted_id)
 
-    # If password supplied, bootstrap partner user account and practice workspace
+    # If password supplied, bootstrap partner user account, Organization, Membership, and practice workspace
+    organization_id = None
     if body.password:
         from app.auth import get_password_hash
         user_doc = await db.users.find_one({"email": body.email.lower()})
         if not user_doc:
+            org_doc = {
+                "name": body.firm_name.strip(),
+                "firm_type": body.firm_type,
+                "plan": "free",
+                "trial_ends_at": now + timedelta(days=14),
+                "require_mfa_for_privileged_roles": False,
+                "created_at": now,
+                "updated_at": now,
+            }
+            org_res = await db.organizations.insert_one(org_doc)
+            organization_id = org_res.inserted_id
+
             user_rec = {
                 "email": body.email.lower(),
                 "name": body.contact_name,
                 "hashed_password": get_password_hash(body.password),
                 "is_active": True,
-                "role": "ca",
+                "token_version": 0,
+                "is_admin": False,
+                "mfa_enabled": False,
+                "role": "firm_owner",
+                "organization_id": str(organization_id),
                 "firm_name": body.firm_name,
                 "created_at": now,
                 "updated_at": now,
@@ -133,8 +151,27 @@ async def register_pilot_firm(body: PilotFirmRegistrationRequest, request: Reque
             ur = await db.users.insert_one(user_rec)
             user_id = ur.inserted_id
 
-            # Bootstrap practice profile
+            await db.organizations.update_one(
+                {"_id": organization_id},
+                {"$set": {"created_by": user_id, "owner_user_id": user_id}},
+            )
+            await db.memberships.insert_one(
+                {
+                    "organization_id": organization_id,
+                    "user_id": user_id,
+                    "role": "firm_owner",
+                    "branch_id": None,
+                    "permission_template": "firm_owner",
+                    "custom_permissions": [],
+                    "active": True,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+
+            # Bootstrap practice profile (ObjectId user_id + organization_id)
             practice_rec = {
+                "organization_id": organization_id,
                 "user_id": user_id,
                 "firm_name": body.firm_name,
                 "firm_type": body.firm_type,
@@ -145,14 +182,24 @@ async def register_pilot_firm(body: PilotFirmRegistrationRequest, request: Reque
                 "services": body.major_services,
                 "is_pilot": True,
                 "created_at": now,
+                "updated_at": now,
             }
             await db.practice_profiles.insert_one(practice_rec)
+            await db.pilot_firms.update_one(
+                {"_id": r.inserted_id},
+                {"$set": {"organization_id": organization_id, "user_id": user_id}},
+            )
 
-    await log_event("PILOT_FIRM_REGISTERED", meta={"firm_id": firm_id, "firm_name": body.firm_name})
+    await log_event(
+        "PILOT_FIRM_REGISTERED",
+        organization_id=organization_id,
+        meta={"firm_id": firm_id, "firm_name": body.firm_name},
+    )
 
     return {
         "message": "Pilot registration successful. Your firm workspace has been provisioned.",
         "firm_id": firm_id,
+        "organization_id": str(organization_id) if organization_id else None,
         "firm_name": body.firm_name,
         "status": "ONBOARDING",
     }
@@ -191,11 +238,32 @@ async def get_pilot_cohort(admin: User = Depends(_require_admin)):
         reviews_count = 0
 
         if uid:
-            client_count = await db.clients.count_documents({"user_id": uid})
-            tasks_completed = await db.tasks.count_documents({"user_id": uid, "status": {"$in": ["COMPLETED", "APPROVED"]}})
-            doc_requests = await db.doc_requests.count_documents({"practice_id": str(uid)})
-            docs_received = await db.doc_requests.count_documents({"practice_id": str(uid), "status": {"$in": ["uploaded", "verified"]}})
-            reviews_count = await db.reviews.count_documents({"reviewer_id": str(uid)})
+            mem = await db.memberships.find_one({"$or": [{"user_id": uid}, {"user_id": str(uid)}]})
+            org_id = f.get("organization_id") or (mem.get("organization_id") if mem else None)
+            if org_id:
+                active_users_count = max(
+                    await db.memberships.count_documents({"organization_id": org_id, "active": {"$ne": False}}),
+                    1,
+                )
+            scope_or = [{"user_id": uid}, {"user_id": str(uid)}]
+            if org_id:
+                scope_or.extend([{"organization_id": org_id}, {"organization_id": str(org_id)}])
+
+            client_count = await db.clients.count_documents({"$or": scope_or})
+            tasks_completed = await db.tasks.count_documents(
+                {"$or": scope_or, "status": {"$in": ["COMPLETED", "APPROVED"]}}
+            )
+            doc_req_or = [{"practice_id": str(uid)}, {"user_id": uid}, {"user_id": str(uid)}]
+            if org_id:
+                doc_req_or.extend([{"organization_id": org_id}, {"organization_id": str(org_id)}])
+            doc_requests = await db.doc_requests.count_documents({"$or": doc_req_or})
+            docs_received = await db.doc_requests.count_documents(
+                {"$or": doc_req_or, "status": {"$in": ["uploaded", "verified"]}}
+            )
+            review_or = [{"reviewer_id": str(uid)}, {"user_id": uid}, {"user_id": str(uid)}]
+            if org_id:
+                review_or.extend([{"organization_id": org_id}, {"organization_id": str(org_id)}])
+            reviews_count = await db.reviews.count_documents({"$or": review_or})
 
         cohort.append({
             "id": fid,
@@ -243,7 +311,7 @@ async def patch_pilot_firm(firm_id: str, body: PilotFirmStatusPatch, admin: User
     if body.assigned_liaison is not None:
         update_data["assigned_liaison"] = body.assigned_liaison
 
-    r = await db.pilot_firms.update_one({"_id": ObjectId(firm_id)}, {"$set": update_data})
+    r = await db.pilot_firms.update_one({"_id": parse_object_id(firm_id, "pilot_firm")}, {"$set": update_data})
     if r.matched_count == 0:
         raise HTTPException(status_code=404, detail="Pilot firm not found")
 
@@ -264,6 +332,7 @@ async def submit_workflow_feedback(body: WorkflowFeedbackRequest, request: Reque
     db = await get_database()
     rec = {
         "user_id": str(current_user.id),
+        "organization_id": getattr(current_user, "organization_id", None),
         "user_email": current_user.email,
         "user_role": getattr(current_user, "role", "user"),
         "workflow_type": body.workflow_type,

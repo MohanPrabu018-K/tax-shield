@@ -40,8 +40,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = await api.login(email, password);
       api.setToken(data.access_token);
     } catch (error: any) {
-      // Demo Mode (as promised on the login page): unknown email → auto-register
-      if (error?.response?.status !== 401) throw error;
+      // Demo auto-registration is strictly gated behind NEXT_PUBLIC_ENABLE_DEMO_AUTO_REGISTER=true
+      const demoAutoRegister = process.env.NEXT_PUBLIC_ENABLE_DEMO_AUTO_REGISTER === 'true';
+      if (error?.response?.status !== 401 || !demoAutoRegister) throw error;
       const name = email.split('@')[0].replace(/[._-]+/g, ' ').trim() || 'Demo User';
       const result = await api.register({ email, password, name });
       api.setToken(result.access_token);

@@ -32,6 +32,12 @@ class TransactionBase(BaseModel):
     tax_deducted: float = 0
     frequency: Optional[str] = None
     confidence_score: float = 1.0
+    organization_id: Optional[str] = None
+
+    @field_validator('organization_id', mode='before', check_fields=False)
+    @classmethod
+    def coerce_org_id(cls, value):
+        return str(value) if isinstance(value, ObjectId) else value
 
     @field_validator('date', mode='before')
     @classmethod
@@ -90,6 +96,9 @@ class User(UserBase):
     # Commercial identity: JWT version binding (logout-all) + admin console.
     token_version: int = 0
     is_admin: bool = False
+    role: Optional[str] = "firm_owner"
+    organization_id: Optional[str] = None
+    branch_id: Optional[str] = None
     mfa_enabled: bool = False
     mfa_secret: Optional[str] = None
     mfa_pending_secret: Optional[str] = None
@@ -97,6 +106,15 @@ class User(UserBase):
     deletion_status: Optional[str] = None
     deletion_requested_at: Optional[datetime] = None
     deletion_grace_until: Optional[datetime] = None
+
+    @field_validator("organization_id", "branch_id", mode="before", check_fields=False)
+    @classmethod
+    def coerce_org_branch_id(cls, value):
+        if value is None:
+            return value
+        if isinstance(value, ObjectId):
+            return str(value)
+        return str(value)
 
     class Config:
         populate_by_name = True
@@ -220,6 +238,12 @@ class DeductionBase(BaseModel):
     description: Optional[str] = None
     date: Optional[datetime] = None
     financial_year: Optional[str] = None
+    organization_id: Optional[str] = None
+
+    @field_validator('organization_id', mode='before', check_fields=False)
+    @classmethod
+    def coerce_org_id(cls, value):
+        return str(value) if isinstance(value, ObjectId) else value
 
     @field_validator('date', mode='before', check_fields=False)
     @classmethod
@@ -270,6 +294,12 @@ class InvestmentBase(BaseModel):
     sale_value: Optional[float] = None
     gain_loss: Optional[float] = None
     description: Optional[str] = None
+    organization_id: Optional[str] = None
+
+    @field_validator('organization_id', mode='before', check_fields=False)
+    @classmethod
+    def coerce_org_id(cls, value):
+        return str(value) if isinstance(value, ObjectId) else value
 
     @field_validator('purchase_date', 'sale_date', 'date', mode='before', check_fields=False)
     @classmethod
@@ -320,6 +350,12 @@ class ScenarioBase(BaseModel):
     risk_level: RiskLevel = RiskLevel.LOW
     required_documents: List[str] = []
     is_current: bool = False
+    organization_id: Optional[str] = None
+
+    @field_validator('organization_id', mode='before', check_fields=False)
+    @classmethod
+    def coerce_org_id(cls, value):
+        return str(value) if isinstance(value, ObjectId) else value
 
     class Config:
         extra = "allow"
@@ -355,8 +391,11 @@ class DocumentBase(BaseModel):
     mime_type: Optional[str] = None
     related_investment_id: Optional[str] = None
     related_deduction_id: Optional[str] = None
+    organization_id: Optional[str] = None
+    client_id: Optional[str] = None
+    restricted: Optional[bool] = False
 
-    @field_validator('related_transaction_id', 'related_investment_id', 'related_deduction_id', mode='before', check_fields=False)
+    @field_validator('related_transaction_id', 'related_investment_id', 'related_deduction_id', 'organization_id', 'client_id', mode='before', check_fields=False)
     @classmethod
     def coerce_ref_id(cls, value):
         if value is None:
@@ -485,6 +524,12 @@ class TaxPaymentBase(BaseModel):
     reference: Optional[str] = None
     financial_year: Optional[str] = None
     related_obligation_id: Optional[str] = None
+    organization_id: Optional[str] = None
+
+    @field_validator('organization_id', mode='before', check_fields=False)
+    @classmethod
+    def coerce_org_id(cls, value):
+        return str(value) if isinstance(value, ObjectId) else value
 
     @field_validator('payment_date', mode='before', check_fields=False)
     @classmethod
@@ -529,6 +574,12 @@ class AISRecordBase(BaseModel):
     amount: float
     financial_year: Optional[str] = "2024-25"
     transaction_date: Optional[datetime] = None
+    organization_id: Optional[str] = None
+
+    @field_validator('organization_id', mode='before', check_fields=False)
+    @classmethod
+    def coerce_org_id(cls, value):
+        return str(value) if isinstance(value, ObjectId) else value
 
     class Config:
         extra = "allow"
@@ -556,6 +607,12 @@ class Form26ASRecordBase(BaseModel):
     amount_paid: float = 0
     tds: float = 0
     financial_year: Optional[str] = "2024-25"
+    organization_id: Optional[str] = None
+
+    @field_validator('organization_id', mode='before', check_fields=False)
+    @classmethod
+    def coerce_org_id(cls, value):
+        return str(value) if isinstance(value, ObjectId) else value
 
     class Config:
         extra = "allow"

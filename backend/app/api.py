@@ -22,12 +22,39 @@ from pathlib import Path
 from typing import Optional as _Optional
 
 from app.pagination import paginate
+from app.rbac import (
+    TenantContext,
+    check_client_access,
+    get_tenant_context,
+    record_access_log,
+    require_permission,
+)
 from app.validation import parse_object_id, check_upload, check_non_negative, MAX_CSV_ROWS
 from app.audit import log_event
 from app import feature_flags
 from app.tax_periods import normalize_regime
 
 router = APIRouter()
+
+
+async def _require_non_viewer(
+    request: Request,
+    ctx: TenantContext = Depends(get_tenant_context),
+    current_user: User = Depends(get_current_active_user),
+) -> TenantContext:
+    if ctx.role == "viewer":
+        db = await get_database()
+        await record_access_log(
+            db,
+            organization_id=ctx.organization_id,
+            user_id=ctx.user_id,
+            email=current_user.email,
+            event="ACCESS_DENIED",
+            request=request,
+            meta={"role": ctx.role, "path": str(request.url.path), "reason": "viewer_read_only"},
+        )
+        raise HTTPException(status_code=403, detail="Forbidden: viewer role is read-only")
+    return ctx
 
 # ---- generous in-memory auth rate limit (per IP; E2E-safe ceiling) ----
 import time as _time
@@ -112,8 +139,19 @@ async def login(request: Request):
         raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
 
     from app.auth import authenticate_user, token_for_user
+    database = await get_database()
     user = await authenticate_user(email, password)
     if not user:
+        existing_u = await database.users.find_one({"email": email})
+        await record_access_log(
+            database,
+            organization_id=(existing_u or {}).get("organization_id"),
+            user_id=(existing_u or {}).get("_id"),
+            email=email,
+            event="LOGIN_FAILED",
+            request=request,
+            meta={"reason": "invalid_credentials"},
+        )
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     # If user has MFA enabled, return challenge ticket instead of final JWT token
@@ -130,6 +168,14 @@ async def login(request: Request):
         }
 
     access_token = token_for_user(user)
+    await record_access_log(
+        database,
+        organization_id=getattr(user, "organization_id", None),
+        user_id=user.id,
+        email=user.email,
+        event="LOGIN",
+        request=request,
+    )
     await log_event("LOGIN", user_id=user.id,
                     request_id=getattr(getattr(request, "state", None), "request_id", None))
     return {"access_token": access_token, "token_type": "bearer"}
@@ -144,16 +190,18 @@ async def get_current_user_info(current_user: User = Depends(get_current_active_
 async def create_transaction(
     transaction: TransactionCreate,
     request: Request,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     if transaction.amount < 0:
         raise HTTPException(status_code=422, detail="amount must be non-negative")
     database = await get_database()
     from app.commerce import check_limit as _check_limit
 
-    await _check_limit(database, current_user.id, "transactions")
+    await _check_limit(database, current_user.id, "transactions", organization_id=ctx.organization_id)
     transaction_dict = transaction.model_dump()
     transaction_dict["user_id"] = current_user.id
+    transaction_dict["organization_id"] = ctx.organization_id
     transaction_dict["created_at"] = datetime.utcnow()
     transaction_dict["updated_at"] = datetime.utcnow()
 
@@ -177,7 +225,8 @@ async def create_transaction(
 @router.post("/transactions/bulk", response_model=dict)
 async def bulk_create_transactions(
     transactions: List[TransactionCreate],
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     database = await get_database()
     docs = []
@@ -186,6 +235,7 @@ async def bulk_create_transactions(
             raise HTTPException(status_code=422, detail="amount must be non-negative")
         d = t.model_dump()
         d["user_id"] = current_user.id
+        d["organization_id"] = ctx.organization_id
         d["created_at"] = datetime.utcnow()
         d["updated_at"] = datetime.utcnow()
         docs.append(d)
@@ -214,7 +264,8 @@ async def get_transactions(current_user: User = Depends(get_current_active_user)
 @router.post("/transactions/upload-csv")
 async def upload_transactions_csv(
     file: UploadFile = File(...),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     database = await get_database()
     content = await file.read()
@@ -261,7 +312,8 @@ async def upload_transactions_csv(
 async def delete_transaction(
     transaction_id: str,
     request: Request,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     database = await get_database()
     oid = parse_object_id(transaction_id, "transaction")
@@ -282,7 +334,8 @@ async def delete_transaction(
 async def create_investment(
     investment: InvestmentCreate,
     request: Request,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     check_non_negative(investment.purchase_value, "purchase_value")
     check_non_negative(investment.sale_value, "sale_value")
@@ -290,6 +343,7 @@ async def create_investment(
     database = await get_database()
     investment_dict = investment.model_dump()
     investment_dict["user_id"] = current_user.id
+    investment_dict["organization_id"] = ctx.organization_id
     investment_dict["created_at"] = datetime.utcnow()
     investment_dict["updated_at"] = datetime.utcnow()
     
@@ -315,12 +369,14 @@ async def get_investments(current_user: User = Depends(get_current_active_user),
 async def create_deduction(
     deduction: DeductionCreate,
     request: Request,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     check_non_negative(deduction.amount, "amount")
     database = await get_database()
     deduction_dict = deduction.model_dump()
     deduction_dict["user_id"] = current_user.id
+    deduction_dict["organization_id"] = ctx.organization_id
     deduction_dict["created_at"] = datetime.utcnow()
     deduction_dict["updated_at"] = datetime.utcnow()
     
@@ -341,20 +397,37 @@ async def get_deductions(current_user: User = Depends(get_current_active_user),
 
 @router.post("/documents", response_model=Document)
 async def upload_document(
+    request: Request,
     file: UploadFile = File(...),
     document_type: str = Form(...),
     financial_year: str = Form(...),
     related_transaction_id: Optional[str] = Form(None),
     related_investment_id: Optional[str] = Form(None),
     related_deduction_id: Optional[str] = Form(None),
-    current_user: User = Depends(get_current_active_user)
+    client_id: Optional[str] = Form(None),
+    restricted: bool = Form(False),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:write")),
 ):
     database = await get_database()
+    if client_id:
+        await check_client_access(database, ctx, client_id, request=request, email=current_user.email)
+    if restricted and not ctx.has_permission("docs:restricted_read"):
+        await record_access_log(
+            database,
+            organization_id=ctx.organization_id,
+            user_id=ctx.user_id,
+            email=current_user.email,
+            event="ACCESS_DENIED",
+            request=request,
+            meta={"permission": "docs:restricted_read", "role": ctx.role, "path": "/api/documents"},
+        )
+        raise HTTPException(status_code=403, detail="Forbidden: role lacks restricted document permission")
     content = await file.read()
     from app.config import settings as _cfg
     from app.commerce import check_limit as _check_docs
 
-    await _check_docs(database, current_user.id, "documents")
+    await _check_docs(database, current_user.id, "documents", organization_id=ctx.organization_id)
     check_upload(file.filename, file.content_type, len(content))
 
     # Sanitize filename for Windows (no < > : " / \ | ? * or reserved names).
@@ -376,6 +449,9 @@ async def upload_document(
         "related_investment_id": parse_object_id(related_investment_id, "investment") if related_investment_id else None,
         "related_deduction_id": parse_object_id(related_deduction_id, "deduction") if related_deduction_id else None,
         "user_id": current_user.id,
+        "organization_id": ctx.organization_id,
+        "client_id": client_id,
+        "restricted": bool(restricted),
         "file_path": file_path,
         "file_size": len(content),
         "mime_type": file.content_type,
@@ -398,25 +474,90 @@ async def upload_document(
 
 
 @router.get("/documents", response_model=List[Document])
-async def get_documents(current_user: User = Depends(get_current_active_user),
-                        skip: _Optional[int] = None, limit: _Optional[int] = None):
+async def get_documents(
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:read")),
+    skip: _Optional[int] = None,
+    limit: _Optional[int] = None,
+):
     database = await get_database()
-    documents = await database.documents.find({"user_id": current_user.id}).to_list(None)
+    tenant_or = {
+        "$or": [
+            {"organization_id": ctx.organization_id},
+            {"organization_id": str(ctx.organization_id)},
+            {"organization_id": None, "user_id": current_user.id},
+        ]
+    }
+    if ctx.is_firm_wide():
+        q: dict = tenant_or
+    else:
+        scope_or = {
+            "$or": [
+                {"client_id": {"$in": ctx.assigned_client_ids}},
+                {"client_id": None, "user_id": current_user.id},
+                {"client_id": "", "user_id": current_user.id},
+            ]
+        }
+        parts: list[dict] = [tenant_or, scope_or]
+        if not ctx.has_permission("docs:restricted_read"):
+            parts.append({"restricted": {"$ne": True}})
+        q = {"$and": parts}
+    documents = await database.documents.find(q).to_list(None)
     return [Document(**d) for d in paginate(documents, skip, limit)]
 
 
 @router.get("/documents/{document_id}/download")
 async def download_document(
     document_id: str,
-    current_user: User = Depends(get_current_active_user)
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:read")),
 ):
-    import os
     from fastapi.responses import FileResponse
     database = await get_database()
-    try:
-        doc = await database.documents.find_one({"_id": ObjectId(document_id), "user_id": current_user.id})
-    except Exception:
-        doc = None
+    oid = parse_object_id(document_id, "document")
+    doc = await database.documents.find_one(
+        {
+            "_id": oid,
+            "$or": [
+                {"organization_id": ctx.organization_id},
+                {"organization_id": str(ctx.organization_id)},
+                {"organization_id": None, "user_id": current_user.id},
+            ],
+        }
+    )
+    if doc:
+        if doc.get("client_id"):
+            await check_client_access(database, ctx, str(doc["client_id"]), request=request, email=current_user.email)
+        elif not ctx.is_firm_wide() and str(doc.get("user_id")) != str(current_user.id):
+            await record_access_log(
+                database,
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                email=current_user.email,
+                event="ACCESS_DENIED",
+                request=request,
+                meta={"document_id": document_id, "reason": "unassigned_document"},
+            )
+            raise HTTPException(status_code=403, detail="Forbidden: document access denied")
+        if doc.get("restricted") and not ctx.has_permission("docs:restricted_read"):
+            await record_access_log(
+                database,
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                email=current_user.email,
+                event="ACCESS_DENIED",
+                request=request,
+                meta={"document_id": document_id, "role": ctx.role, "reason": "restricted_document"},
+            )
+            await log_event(
+                "ACCESS_DENIED",
+                user_id=current_user.id,
+                organization_id=ctx.organization_id,
+                obj=f"document:{document_id}",
+                meta={"role": ctx.role, "reason": "restricted_document"},
+            )
+            raise HTTPException(status_code=403, detail="Forbidden: restricted document access denied")
     stored = (doc or {}).get("file_path")
     # Backward compat: older records stored a CWD-relative "uploads/..." path.
     candidate = Path(stored) if stored and Path(stored).is_absolute() else (_UPLOAD_DIR / Path(stored or "").name if stored else None)
@@ -429,16 +570,35 @@ async def download_document(
 @router.delete("/documents/{document_id}")
 async def delete_document(
     document_id: str,
-    current_user: User = Depends(get_current_active_user)
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("docs:write")),
 ):
-    import os
     database = await get_database()
     try:
-        doc = await database.documents.find_one({"_id": ObjectId(document_id), "user_id": current_user.id})
+        oid = ObjectId(document_id)
     except Exception:
-        doc = None
+        oid = None
+    doc = None
+    if oid is not None:
+        doc = await database.documents.find_one(
+            {
+                "_id": oid,
+                "$or": [
+                    {"organization_id": ctx.organization_id},
+                    {"organization_id": str(ctx.organization_id)},
+                    {"organization_id": None, "user_id": current_user.id},
+                ],
+            }
+        )
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    if doc.get("client_id"):
+        await check_client_access(database, ctx, str(doc["client_id"]), request=request, email=current_user.email)
+    elif not ctx.is_firm_wide() and str(doc.get("user_id")) != str(current_user.id):
+        raise HTTPException(status_code=403, detail="Forbidden: document access denied")
+    if doc.get("restricted") and not ctx.has_permission("docs:restricted_read"):
+        raise HTTPException(status_code=403, detail="Forbidden: restricted document access denied")
     await database.documents.delete_one({"_id": doc["_id"]})
     try:
         stored = doc.get("file_path")
@@ -464,7 +624,8 @@ async def update_obligation_status(
     obligation_id: str,
     request: Request,
     status: Optional[ObligationStatus] = None,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     # Accept status via query param OR JSON body {status} (frontend compat)
     if status is None:
@@ -509,7 +670,8 @@ async def update_deadline_status(
     deadline_id: str,
     request: Request,
     is_completed: Optional[bool] = None,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     # Accept is_completed via query param OR JSON body (frontend compat)
     if is_completed is None:
@@ -540,11 +702,13 @@ async def update_deadline_status(
 @router.post("/scenarios", response_model=Scenario)
 async def create_scenario(
     scenario: ScenarioCreate,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     database = await get_database()
     scenario_dict = scenario.model_dump()
     scenario_dict["user_id"] = current_user.id
+    scenario_dict["organization_id"] = ctx.organization_id
     scenario_dict["created_at"] = datetime.utcnow()
     scenario_dict["updated_at"] = datetime.utcnow()
     
@@ -570,7 +734,8 @@ async def get_scenarios(current_user: User = Depends(get_current_active_user),
 @router.post("/scenarios/compare")
 async def compare_scenarios(
     request: Request,
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
 ):
     # Accept bare list OR {scenario_ids: [...]} (frontend compat)
     scenario_ids: List[str] = []
@@ -617,12 +782,17 @@ async def compare_scenarios(
 
 
 @router.post("/tax-payments", response_model=TaxPayment)
-async def create_tax_payment(payment: TaxPaymentCreate, current_user: User = Depends(get_current_active_user)):
+async def create_tax_payment(
+    payment: TaxPaymentCreate,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     if payment.amount <= 0:
         raise HTTPException(status_code=422, detail="amount must be positive")
     database = await get_database()
     d = payment.model_dump()
     d["user_id"] = current_user.id
+    d["organization_id"] = ctx.organization_id
     d["payment_date"] = d.get("payment_date") or datetime.utcnow()
     d["created_at"] = datetime.utcnow()
     result = await database.tax_payments.insert_one(d)
@@ -640,10 +810,15 @@ async def list_tax_payments(current_user: User = Depends(get_current_active_user
 
 
 @router.post("/ais-records", response_model=AISRecord)
-async def create_ais_record(record: AISRecordCreate, current_user: User = Depends(get_current_active_user)):
+async def create_ais_record(
+    record: AISRecordCreate,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     database = await get_database()
     d = record.model_dump()
     d["user_id"] = current_user.id
+    d["organization_id"] = ctx.organization_id
     d["created_at"] = datetime.utcnow()
     result = await database.ais_records.insert_one(d)
     d["_id"] = result.inserted_id
@@ -660,10 +835,15 @@ async def list_ais_records(current_user: User = Depends(get_current_active_user)
 
 
 @router.post("/form26as-records", response_model=Form26ASRecord)
-async def create_form26as_record(record: Form26ASRecordCreate, current_user: User = Depends(get_current_active_user)):
+async def create_form26as_record(
+    record: Form26ASRecordCreate,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     database = await get_database()
     d = record.model_dump()
     d["user_id"] = current_user.id
+    d["organization_id"] = ctx.organization_id
     d["created_at"] = datetime.utcnow()
     result = await database.form26as_records.insert_one(d)
     d["_id"] = result.inserted_id
@@ -726,7 +906,11 @@ async def get_readiness_score(current_user: User = Depends(get_current_active_us
 
 
 @router.get("/demo/seed")
-async def seed_demo_data(request: Request, current_user: User = Depends(get_current_active_user)):
+async def seed_demo_data(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     database = await get_database()
     
     await database.transactions.delete_many({"user_id": current_user.id})
@@ -785,10 +969,13 @@ async def seed_demo_data(request: Request, current_user: User = Depends(get_curr
 
 
 @router.post("/demo/seed")
-async def seed_demo_data_post(request: Request,
-                               current_user: User = Depends(get_current_active_user)):
+async def seed_demo_data_post(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     """Canonical non-destructive-verb alias (GET kept for backward compat)."""
-    return await seed_demo_data(request, current_user)
+    return await seed_demo_data(request, current_user, ctx)
 
 
 # ---------------- Foundation: rule registry + feature flags (read-only) ----------------
@@ -837,7 +1024,11 @@ def _chat_rate_ok(uid: str, limit: int = 30, window: int = 60) -> bool:
 
 
 @router.post("/chat/message")
-async def chat_message(request: Request, current_user: User = Depends(get_current_active_user)):
+async def chat_message(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     from app.chat import answer as chat_answer
     try:
         body = await request.json()
@@ -865,7 +1056,11 @@ async def chat_history(limit: int = 50, current_user: User = Depends(get_current
 
 
 @router.post("/chat/voice/transcribe")
-async def chat_voice_transcribe(request: Request, current_user: User = Depends(get_current_active_user)):
+async def chat_voice_transcribe(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     """Provider-swappable STT: browser Web Speech API sends {transcript, lang};
     server detects language and returns normalized transcript (audio upload path reserved)."""
     from app.chat import detect_language
@@ -893,7 +1088,11 @@ async def chat_voice_transcribe(request: Request, current_user: User = Depends(g
 
 
 @router.post("/chat/voice/synthesize")
-async def chat_voice_synthesize(request: Request, current_user: User = Depends(get_current_active_user)):
+async def chat_voice_synthesize(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     """Returns text+lang for browser speechSynthesis (provider-swappable; no audio stored)."""
     try:
         body = await request.json()
@@ -957,7 +1156,11 @@ async def chat_obligations(current_user: User = Depends(get_current_active_user)
 
 
 @router.post("/chat/scenario")
-async def chat_scenario(request: Request, current_user: User = Depends(get_current_active_user)):
+async def chat_scenario(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
     try:
         body = await request.json()
     except Exception:

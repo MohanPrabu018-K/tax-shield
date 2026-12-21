@@ -18,12 +18,30 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-COLLECTIONS = ["users", "transactions", "investments", "deductions", "documents",
-               "obligations", "deadlines", "scenarios", "tax_payments",
-               "ais_records", "form26as_records", "chat_messages", "accounts",
-               "journals", "parties", "invoices", "tds_records", "products",
-               "stock_moves", "clients", "tasks", "doc_requests", "reviews",
-               "doc_links", "audit_events", "tax_rules", "counters"]
+COLLECTIONS = [
+    # Core user & tax collections
+    "users", "transactions", "investments", "deductions", "documents",
+    "obligations", "deadlines", "scenarios", "tax_payments",
+    "ais_records", "form26as_records", "chat_messages", "accounts",
+    "journals", "parties", "invoices", "tds_records", "products",
+    "stock_moves", "clients", "tasks", "doc_requests", "reviews",
+    "doc_links", "audit_events", "tax_rules", "counters",
+    "notifications", "password_resets",
+    # Multi-tenancy, RBAC, commercial & practice collections
+    "organizations", "branches", "memberships", "client_assignments",
+    "engagement_assignments", "access_logs", "subscriptions", "consents",
+    "practice_profiles", "leads", "engagements", "workpapers",
+    "audit_checklists", "udin_records", "practice_invoices",
+    "practice_receipts", "support_tickets", "incidents", "pilot_firms",
+    "user_feedback", "month_closes", "billing_invoices", "api_keys",
+    "webhooks",
+    # Phase 2-10 Professional modules
+    "notices", "notice_activities", "tally_jobs", "migration_jobs",
+    "compliance_rules", "communication_logs", "communication_preferences",
+    "statutory_exports", "dsc_vault", "mca_entities", "mca_filings",
+    "advance_tax_schedules", "doc_extractions", "engagement_letters",
+    "portal_comments",
+]
 
 
 def _sha256(path: Path) -> str:
@@ -52,16 +70,19 @@ def backup(uri: str, db_name: str, out: Path, backend_root: Path,
     dest = out / f"taxshield-{stamp}"
     (dest / "collections").mkdir(parents=True)
     client = MongoClient(uri, serverSelectionTimeoutMS=10000)
-    db = client[db_name]
-    manifest = {"created_at": stamp, "db": db_name, "collections": {}, "files": {}}
-    for coll in COLLECTIONS:
-        docs = list(db[coll].find({}))
-        fp = dest / "collections" / f"{coll}.json"
-        with open(fp, "w", encoding="utf-8") as f:
-            for d in docs:
-                f.write(dumps(d) + "\n")
-        manifest["collections"][coll] = len(docs)
-        manifest["files"][f"collections/{coll}.json"] = _sha256(fp)
+    try:
+        db = client[db_name]
+        manifest = {"created_at": stamp, "db": db_name, "collections": {}, "files": {}}
+        for coll in COLLECTIONS:
+            docs = list(db[coll].find({}))
+            fp = dest / "collections" / f"{coll}.json"
+            with open(fp, "w", encoding="utf-8") as f:
+                for d in docs:
+                    f.write(dumps(d) + "\n")
+            manifest["collections"][coll] = len(docs)
+            manifest["files"][f"collections/{coll}.json"] = _sha256(fp)
+    finally:
+        client.close()
     uploads = backend_root / "uploads"
     if uploads.exists():
         import shutil
@@ -115,7 +136,11 @@ def verify(backup_dir: Path, secret: str | list[str] | None = None) -> dict:
     counts = {}
     for coll, expected in manifest.get("collections", {}).items():
         fp = backup_dir / "collections" / f"{coll}.json"
-        actual = sum(1 for _ in open(fp, encoding="utf-8")) if fp.exists() else -1
+        if fp.exists():
+            with open(fp, encoding="utf-8") as f:
+                actual = sum(1 for _ in f)
+        else:
+            actual = -1
         counts[coll] = {"expected": expected, "actual": actual,
                         "ok": expected == actual}
         if expected != actual:

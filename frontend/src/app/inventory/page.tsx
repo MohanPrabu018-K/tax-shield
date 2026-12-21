@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { api } from '@/lib/api';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
@@ -11,10 +12,11 @@ import { PageLoading, EmptyState, ErrorState } from '@/components/ui/State';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import { Badge } from '@/components/ui/Badge';
 import { formatCurrency } from '@/lib/utils';
-import { Plus } from 'lucide-react';
+import { Plus, AlertTriangle, ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function InventoryPage() {
+  const [showLegacy, setShowLegacy] = useState(false);
   const [products, setProducts] = useState<any[]>([]);
   const [low, setLow] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,7 +38,11 @@ export default function InventoryPage() {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (showLegacy) {
+      load();
+    }
+  }, [showLegacy]);
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,12 +65,41 @@ export default function InventoryPage() {
       <div className="space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-2xl font-bold text-gray-900">Inventory</h2>
-            <p className="text-gray-500 mt-1">SKUs, stock levels, movements and low-stock alerts</p>
+            <h2 className="text-2xl font-bold text-gray-900">Inventory (Deprecated)</h2>
+            <p className="text-gray-500 mt-1">Replaced by closing inventory valuation in Accounting &amp; Form 3CD / Audit Workpapers</p>
           </div>
-          <Button onClick={() => setShowModal(true)}><Plus className="h-4 w-4 mr-2" />Add Product</Button>
+          {showLegacy && (
+            <Button onClick={() => setShowModal(true)}><Plus className="h-4 w-4 mr-2" />Add Product</Button>
+          )}
         </div>
 
+        <Card className="border-amber-200 bg-amber-50/70">
+          <CardContent className="p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1.5 text-sm text-amber-950">
+                <p className="font-semibold">Standalone Inventory Management is deprecated in TaxShield Professional</p>
+                <p className="text-amber-900/90">
+                  Closing inventory balances (<code className="px-1 py-0.5 bg-amber-100 rounded text-xs">1300 Inventory</code> &amp; <code className="px-1 py-0.5 bg-amber-100 rounded text-xs">5000 COGS</code>) remain preserved in Accounting and Form 3CD / SA 230 Audit Workpapers. No historical products or stock movements have been deleted.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Link href="/accounting" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">
+                Go to Books &amp; Ledger <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link href="/practice/workpapers" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100">
+                Go to SA 230 Audit Workpapers
+              </Link>
+              <Button variant="secondary" size="sm" onClick={() => setShowLegacy((v) => !v)}>
+                {showLegacy ? 'Hide Legacy Inventory' : 'View Legacy Inventory Records'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {showLegacy && (
+        <>
         {low.length > 0 && (
           <Card>
             <CardHeader><CardTitle>Low stock ({low.length})</CardTitle></CardHeader>
@@ -119,6 +154,8 @@ export default function InventoryPage() {
             </div>
           </form>
         </Modal>
+        </>
+        )}
       </div>
     </DashboardLayout>
   );

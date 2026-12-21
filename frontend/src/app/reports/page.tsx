@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
@@ -16,12 +17,13 @@ export default function ReportsPage() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [regime, setRegime] = useState<'old' | 'new'>('old');
+  const [reportTab, setReportTab] = useState<'all' | 'tax' | 'financials'>('all');
   const [report, setReport] = useState<any>(null);
 
   const loadReport = async (r: 'old' | 'new') => {
     setLoading(true);
     try {
-      const [dashboard, readiness, transactions, obligations, deadlines, documents, deductions, taxDetail, recon, risks] =
+      const [dashboard, readiness, transactions, obligations, deadlines, documents, deductions, taxDetail, recon, risks, cashFlow, profitLoss, balanceSheet] =
         await Promise.all([
           api.getDashboard(r),
           api.getReadinessScore(),
@@ -33,8 +35,11 @@ export default function ReportsPage() {
           api.getTaxDetail(r),
           api.getReconciliation().catch(() => null),
           api.getRisks().catch(() => ({ risks: [] })),
+          api.getCashFlow().catch(() => null),
+          api.getProfitLoss().catch(() => null),
+          api.getBalanceSheet().catch(() => null),
         ]);
-      setReport({ dashboard, readiness, transactions, obligations, deadlines, documents, deductions, taxDetail, recon, risks: risks?.risks ?? [] });
+      setReport({ dashboard, readiness, transactions, obligations, deadlines, documents, deductions, taxDetail, recon, risks: risks?.risks ?? [], cashFlow, profitLoss, balanceSheet });
     } catch {
       toast.error('Failed to load report');
     } finally {
@@ -55,12 +60,29 @@ export default function ReportsPage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Tax Readiness Report</h1>
+            <h1 className="text-2xl font-bold text-gray-900">Financial &amp; Tax Readiness Reports</h1>
             <p className="text-gray-500 mt-1">
               {user?.name ?? 'Taxpayer'} · FY {user?.financial_year ?? '2024-25'} · Generated {new Date().toLocaleDateString('en-IN')}
             </p>
           </div>
-          <div className="flex items-center gap-2 print:hidden">
+          <div className="flex items-center gap-2 print:hidden flex-wrap">
+            <div className="flex rounded-lg border border-gray-200 overflow-hidden" role="tablist" aria-label="Report section">
+              {[
+                { id: 'all', label: 'All Reports' },
+                { id: 'tax', label: 'Tax Readiness' },
+                { id: 'financials', label: 'Financials & Cash Flow' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={reportTab === t.id}
+                  onClick={() => setReportTab(t.id as any)}
+                  className={`px-3 py-1.5 text-sm font-medium ${reportTab === t.id ? 'bg-slate-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
             <div className="flex rounded-lg border border-gray-200 overflow-hidden" role="group" aria-label="Tax regime">
               {(['old', 'new'] as const).map((r) => (
                 <button
@@ -100,6 +122,67 @@ export default function ReportsPage() {
               ))}
             </div>
 
+            {(reportTab === 'all' || reportTab === 'financials') && (
+              <div className="grid md:grid-cols-2 gap-4">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Cash Flow Statement (Embedded in Financial Reports)</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableBody>
+                        {[
+                          ['Operating Cash Flow', formatCurrency(report.cashFlow?.operating ?? 0)],
+                          ['Investing Cash Flow', formatCurrency(report.cashFlow?.investing ?? 0)],
+                          ['Financing Cash Flow', formatCurrency(report.cashFlow?.financing ?? 0)],
+                          ['Net Cash Change', formatCurrency(report.cashFlow?.net_change ?? 0)],
+                        ].map(([k, v]) => (
+                          <TableRow key={k}>
+                            <TableCell className="font-medium">{k}</TableCell>
+                            <TableCell className="text-right font-semibold">{v}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    <div className="px-4 py-3 text-xs text-gray-500 border-t border-gray-100 flex items-center justify-between">
+                      <span>Derived directly from posted double-entry accounting journals.</span>
+                      <Link href="/accounting" className="text-primary-600 hover:underline font-medium">
+                        Open Books &amp; Ledger →
+                      </Link>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Profit &amp; Loss / Balance Sheet Snapshot</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableBody>
+                        {[
+                          ['Total Revenue', formatCurrency(report.profitLoss?.revenue ?? 0)],
+                          ['Net Profit', formatCurrency(report.profitLoss?.net_profit ?? 0)],
+                          ['Total Assets', formatCurrency(report.balanceSheet?.assets ?? 0)],
+                          ['Total Liabilities', formatCurrency(report.balanceSheet?.liabilities ?? 0)],
+                        ].map(([k, v]) => (
+                          <TableRow key={k}>
+                            <TableCell className="font-medium">{k}</TableCell>
+                            <TableCell className="text-right font-semibold">{v}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    <div className="px-4 py-3 text-xs text-gray-500 border-t border-gray-100">
+                      Balance Sheet status: <strong>{report.balanceSheet?.balanced ? 'Balanced ✓' : 'Verify Trial Balance'}</strong>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            )}
+
+            {(reportTab === 'all' || reportTab === 'tax') && (
+            <>
             <Card>
               <CardHeader><CardTitle>Tax Computation ({regime} regime)</CardTitle></CardHeader>
               <CardContent className="p-0">
@@ -199,6 +282,8 @@ export default function ReportsPage() {
                 ))}
               </CardContent>
             </Card>
+            </>
+            )}
 
             <Card>
               <CardContent className="p-4 flex gap-2 text-xs text-gray-500">

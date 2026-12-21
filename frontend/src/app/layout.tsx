@@ -1,17 +1,15 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
 import './globals.css';
 import { Providers } from './providers';
 import { ConsentBanner } from '@/components/ui/ConsentBanner';
 
-const inter = Inter({ subsets: ['latin'] });
-
 export const metadata: Metadata = {
   title: {
-    default: 'TaxShield — Financial & Compliance OS for Indian Small Businesses',
-    template: '%s — TaxShield',
+    default: 'TaxShield Professional — CA Practice, Tally Companion & Compliance OS',
+    template: '%s — TaxShield Professional',
   },
-  description: 'Record once. TaxShield handles accounting, invoicing, GST, TDS, reconciliation, documents, compliance and reporting — deterministic and private.',
+  description:
+    'Tally Companion & Practice OS for Indian CA firms, tax consultants, and clients. Deterministic GST, TDS, ITR, SA 230 workpapers, and client compliance.',
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'),
 };
 
@@ -22,7 +20,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className={inter.className}>
+      <body className="font-sans antialiased">
         <Providers>{children}</Providers>
         <ConsentBanner />
       </body>

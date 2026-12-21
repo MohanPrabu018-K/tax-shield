@@ -11,7 +11,6 @@ import {
   Users,
   UserRound,
   FileText,
-  ShoppingCart,
   BookOpen,
   Scale,
   Sheet,
@@ -21,17 +20,13 @@ import {
   FolderOpen,
   ShieldCheck,
   ClipboardCheck,
-  Boxes,
-  Briefcase,
   MessageCircle,
   Settings,
   Sparkles,
   Bell,
-  Search,
-  LifeBuoy,
   UserCheck,
 } from 'lucide-react';
-import { getWorkspace, saveWorkspace, visibleModules, UserType } from '@/lib/workspace';
+import { getWorkspace, saveWorkspace, UserType } from '@/lib/workspace';
 
 interface NavItem {
   name: string;
@@ -76,9 +71,23 @@ const PRACTICE_GROUPS: NavGroup[] = [
     ],
   },
   {
+    label: 'Professional Desks',
+    items: [
+      { name: 'Notice & Litigation Tracker', href: '/practice/notices', icon: Scale, badge: 'PRO' },
+      { name: 'Tally Companion', href: '/practice/tally', icon: BookOpen, badge: 'XML' },
+      { name: 'Client Communications', href: '/practice/communications', icon: MessageCircle },
+      { name: 'Statutory File Preparation', href: '/practice/statutory', icon: FileText },
+      { name: 'DSC & Credential Vault', href: '/practice/vault', icon: ShieldCheck, badge: 'ENT' },
+      { name: 'ROC / MCA Tracker', href: '/practice/mca', icon: ClipboardCheck, badge: 'ENT' },
+      { name: 'Advance Tax', href: '/practice/advance-tax', icon: Landmark },
+      { name: 'Document Intelligence', href: '/practice/doc-intel', icon: Sparkles },
+    ],
+  },
+  {
     label: 'Practice Finance',
     items: [
       { name: 'Fee & Billing', href: '/practice/finance', icon: CreditCard },
+      { name: 'Plan & SaaS Billing', href: '/billing', icon: Receipt },
     ],
   },
   {
@@ -157,7 +166,9 @@ export function Sidebar() {
             </div>
             <div>
               <span className="text-base font-bold text-white tracking-tight">TaxShield</span>
-              <span className="block text-[10px] font-semibold text-emerald-400 tracking-wider uppercase">Professional</span>
+              <span className="block text-[10px] font-semibold text-emerald-400 tracking-wider uppercase">
+                Professional · Tally Companion
+              </span>
             </div>
           </Link>
         </div>
@@ -222,7 +233,7 @@ export function Sidebar() {
         <div className="p-3 border-t border-slate-800 bg-slate-950/40 text-[11px] text-slate-400 flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="font-medium text-slate-300">Practice OS Online</span>
+            <span className="font-medium text-slate-300">Tally Companion OS</span>
           </div>
           <span className="text-[10px] text-slate-500">v2.0-IN</span>
         </div>

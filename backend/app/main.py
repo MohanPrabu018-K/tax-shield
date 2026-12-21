@@ -12,6 +12,14 @@ from app.commerce_api import router as commerce_router
 from app.practice_api import router as practice_router
 from app.mfa_api import router as mfa_router
 from app.pilot_api import router as pilot_router
+from app.rbac_api import router as rbac_router
+from app.notices_api import router as notices_router
+from app.compliance_api import router as compliance_router
+from app.tally_api import router as tally_router
+from app.migration_api import router as migration_router
+from app.comms_api import router as comms_router
+from app.statutory_api import router as statutory_router
+from app.pro_api import router as pro_router
 
 
 @asynccontextmanager
@@ -70,6 +78,14 @@ app.include_router(commerce_router, prefix="/api")
 app.include_router(practice_router, prefix="/api")
 app.include_router(mfa_router)
 app.include_router(pilot_router)
+app.include_router(rbac_router)
+app.include_router(notices_router)
+app.include_router(compliance_router)
+app.include_router(tally_router)
+app.include_router(migration_router)
+app.include_router(comms_router)
+app.include_router(statutory_router)
+app.include_router(pro_router)
 
 
 @app.get("/")

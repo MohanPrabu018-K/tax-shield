@@ -33,14 +33,53 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 def token_for_user(user) -> str:
     """Issue a token bound to the user's token_version (logout-all support)."""
-    uid = str(user.id if hasattr(user, "id") else user["_id"])
-    version = int(getattr(user, "token_version", 0) or 0)
-    return create_access_token(data={"sub": user.email, "uid": uid, "v": version})
+    is_dict = isinstance(user, dict)
+    uid = str(user["_id"] if is_dict else user.id)
+    email = user["email"] if is_dict else user.email
+    version = int((user.get("token_version", 0) if is_dict else getattr(user, "token_version", 0)) or 0)
+    payload = {"sub": email, "uid": uid, "v": version, "ver": version}
+    org_id = user.get("organization_id") if is_dict else getattr(user, "organization_id", None)
+    role = user.get("role") if is_dict else getattr(user, "role", None)
+    if org_id is not None:
+        payload["org_id"] = str(org_id)
+    if role:
+        payload["role"] = str(role)
+    return create_access_token(data=payload)
+
+
+async def record_auth_access_log(
+    db,
+    *,
+    event: str,
+    email: Optional[str] = None,
+    user_id=None,
+    organization_id=None,
+    request=None,
+    meta: Optional[dict] = None,
+) -> None:
+    """Best-effort access log bridge avoiding circular top-level imports with rbac.py."""
+    try:
+        from app.rbac import record_access_log
+
+        await record_access_log(
+            db,
+            organization_id=organization_id,
+            user_id=user_id,
+            email=email,
+            event=event,
+            request=request,
+            meta=meta,
+        )
+    except Exception:
+        pass
 
 
 async def get_user_by_email(email: str) -> Optional[UserInDB]:
     database = await get_database()
-    user_doc = await database.users.find_one({"email": email})
+    raw = (email or "").strip()
+    lowered = raw.lower()
+    candidates = [raw] if raw == lowered else [lowered, raw]
+    user_doc = await database.users.find_one({"email": {"$in": candidates}})
     if user_doc:
         user_id = user_doc.pop("_id", None)
         user = UserInDB(**user_doc)
@@ -101,13 +140,41 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> UserInDB:
         raise credentials_exception
     # token-version binding: logout-all invalidates older tokens
     try:
-        if int(payload.get("v", 0)) != int(getattr(user, "token_version", 0) or 0):
+        token_ver = payload.get("ver", payload.get("v", 0))
+        if int(token_ver) != int(getattr(user, "token_version", 0) or 0):
             raise credentials_exception
     except HTTPException:
         raise
     except Exception:
         raise credentials_exception
     return user
+
+
+async def revoke_user_sessions(
+    db,
+    user_id,
+    *,
+    email: Optional[str] = None,
+    organization_id=None,
+    request=None,
+) -> int:
+    """Bump token_version to revoke all active JWTs and record LOGOUT_ALL access log."""
+    user_doc = await db.users.find_one({"_id": user_id})
+    new_version = int((user_doc or {}).get("token_version", 0) or 0) + 1
+    await db.users.update_one(
+        {"_id": user_id},
+        {"$set": {"token_version": new_version, "updated_at": datetime.utcnow()}},
+    )
+    await record_auth_access_log(
+        db,
+        event="LOGOUT_ALL",
+        email=email or (user_doc or {}).get("email"),
+        user_id=user_id,
+        organization_id=organization_id or (user_doc or {}).get("organization_id"),
+        request=request,
+        meta={"token_version": new_version},
+    )
+    return new_version
 
 
 async def get_current_active_user(current_user: UserInDB = Depends(get_current_user)) -> UserInDB:
