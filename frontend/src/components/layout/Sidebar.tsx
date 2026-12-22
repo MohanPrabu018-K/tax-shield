@@ -26,13 +26,17 @@ import {
   Bell,
   UserCheck,
 } from 'lucide-react';
-import { getWorkspace, saveWorkspace, UserType } from '@/lib/workspace';
+import { apiHttp } from '@/lib/api/http';
 
 interface NavItem {
   name: string;
   href: string;
   icon: any;
   badge?: string;
+  /** Backend permission required to show this item (mirrors API enforcement). */
+  perm?: string;
+  /** SaaS plan feature required to show this item (mirrors API gating). */
+  feature?: string;
 }
 
 interface NavGroup {
@@ -40,7 +44,7 @@ interface NavGroup {
   items: NavItem[];
 }
 
-const PRACTICE_GROUPS: NavGroup[] = [
+export const PRACTICE_GROUPS: NavGroup[] = [
   {
     label: 'Practice Management',
     items: [
@@ -73,21 +77,21 @@ const PRACTICE_GROUPS: NavGroup[] = [
   {
     label: 'Professional Desks',
     items: [
-      { name: 'Notice & Litigation Tracker', href: '/practice/notices', icon: Scale, badge: 'PRO' },
-      { name: 'Tally Companion', href: '/practice/tally', icon: BookOpen, badge: 'XML' },
-      { name: 'Client Communications', href: '/practice/communications', icon: MessageCircle },
-      { name: 'Statutory File Preparation', href: '/practice/statutory', icon: FileText },
-      { name: 'DSC & Credential Vault', href: '/practice/vault', icon: ShieldCheck, badge: 'ENT' },
-      { name: 'ROC / MCA Tracker', href: '/practice/mca', icon: ClipboardCheck, badge: 'ENT' },
-      { name: 'Advance Tax', href: '/practice/advance-tax', icon: Landmark },
-      { name: 'Document Intelligence', href: '/practice/doc-intel', icon: Sparkles },
+      { name: 'Notice & Litigation Tracker', href: '/practice/notices', icon: Scale, badge: 'PRO', perm: 'notices:read' },
+      { name: 'Tally Companion', href: '/practice/tally', icon: BookOpen, badge: 'XML', perm: 'tally:sync' },
+      { name: 'Client Communications', href: '/practice/communications', icon: MessageCircle, perm: 'comms:send' },
+      { name: 'Statutory File Preparation', href: '/practice/statutory', icon: FileText, perm: 'statutory:export' },
+      { name: 'DSC & Credential Vault', href: '/practice/vault', icon: ShieldCheck, badge: 'ENT', perm: 'vault:read_masked', feature: 'dsc_vault' },
+      { name: 'ROC / MCA Tracker', href: '/practice/mca', icon: ClipboardCheck, badge: 'ENT', perm: 'mca:manage', feature: 'mca_tracker' },
+      { name: 'Advance Tax', href: '/practice/advance-tax', icon: Landmark, perm: 'tax:desk' },
+      { name: 'Document Intelligence', href: '/practice/doc-intel', icon: Sparkles, feature: 'doc_intelligence' },
     ],
   },
   {
     label: 'Practice Finance',
     items: [
-      { name: 'Fee & Billing', href: '/practice/finance', icon: CreditCard },
-      { name: 'Plan & SaaS Billing', href: '/billing', icon: Receipt },
+      { name: 'Fee & Billing', href: '/practice/finance', icon: CreditCard, perm: 'practice_finance:read' },
+      { name: 'Plan & SaaS Billing', href: '/billing', icon: Receipt, perm: 'firm:manage_billing' },
     ],
   },
   {
@@ -119,41 +123,53 @@ const PRACTICE_GROUPS: NavGroup[] = [
   },
 ];
 
-const PERSONA_OPTIONS: { id: UserType; label: string }[] = [
-  { id: 'ca_partner', label: 'Persona: CA Partner / Firm Owner' },
-  { id: 'ca', label: 'Persona: Solo Practicing CA' },
-  { id: 'accountant', label: 'Persona: Small Accounting Firm' },
-  { id: 'gst_specialist', label: 'Persona: GST Specialist' },
-  { id: 'tax_specialist', label: 'Persona: Direct Tax Specialist' },
-  { id: 'audit_staff', label: 'Persona: Audit Staff (SA 230)' },
-  { id: 'client', label: 'Persona: Client Portal (SME Owner)' },
-];
+interface RbacMe {
+  role: string;
+  role_label: string;
+  plan: string;
+  organization_name?: string;
+  permissions: string[];
+  entitled_features: string[];
+}
+
+/** Client-portal roles only ever see their own workspace surface. */
+const CLIENT_ALLOWED_HREFS = new Set(['/portal', '/documents', '/notifications', '/settings']);
+
+export function visibleGroups(me: RbacMe | null): NavGroup[] {
+  if (!me) return PRACTICE_GROUPS;
+  const perms = new Set(me.permissions || []);
+  const features = new Set(me.entitled_features || []);
+  return PRACTICE_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => {
+      if (me.role === 'client' && !CLIENT_ALLOWED_HREFS.has(item.href)) return false;
+      if (item.perm && !perms.has(item.perm)) return false;
+      if (item.feature && !features.has(item.feature)) return false;
+      return true;
+    }),
+  })).filter((group) => group.items.length > 0);
+}
 
 export function Sidebar() {
   const pathname = usePathname();
-  const [activePersona, setActivePersona] = useState<UserType>('ca_partner');
+  const [me, setMe] = useState<RbacMe | null>(null);
 
   useEffect(() => {
-    const ws = getWorkspace();
-    if (ws?.userType) {
-      setActivePersona(ws.userType);
-    }
+    let cancelled = false;
+    apiHttp
+      .get('/rbac/me')
+      .then((res) => {
+        if (!cancelled) setMe(res.data);
+      })
+      .catch(() => {
+        /* Fall back to the full nav; the backend still enforces every route. */
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const handlePersonaChange = (type: UserType) => {
-    setActivePersona(type);
-    const existing = getWorkspace() || {
-      businessName: 'Kailash & Associates, CAs',
-      businessType: 'partnership',
-      gstApplicable: true,
-      tdsApplicable: true,
-      incomeSources: ['Profession', 'Audit'],
-      taxPeriod: '2024-25',
-      completedAt: new Date().toISOString(),
-      userType: type,
-    };
-    saveWorkspace({ ...existing, userType: type });
-  };
+  const groups = visibleGroups(me);
 
   return (
     <aside className="fixed inset-y-0 left-0 z-50 w-64 bg-slate-900 text-slate-200 border-r border-slate-800 hidden lg:block" aria-label="Primary">
@@ -173,28 +189,27 @@ export function Sidebar() {
           </Link>
         </div>
 
-        {/* Persona Switcher Selector */}
+        {/* Signed-in role + plan (real RBAC context from /api/rbac/me) */}
         <div className="px-4 py-3 bg-slate-950/60 border-b border-slate-800/80">
-          <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1.5 flex items-center gap-1">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
             <UserCheck className="h-3 w-3 text-emerald-400" />
-            Active Role Persona
-          </label>
-          <select
-            value={activePersona}
-            onChange={(e) => handlePersonaChange(e.target.value as UserType)}
-            className="w-full text-xs bg-slate-800 text-slate-200 border border-slate-700 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-          >
-            {PERSONA_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            {me ? me.role_label : 'Signed in'}
+            {me?.plan && (
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold normal-case">
+                {me.plan}
+              </span>
+            )}
+          </p>
+          {me?.organization_name && (
+            <p className="text-xs text-slate-300 truncate mt-1" title={me.organization_name}>
+              {me.organization_name}
+            </p>
+          )}
         </div>
 
         {/* Nav Links */}
         <nav className="flex-1 px-3 py-3 space-y-4 overflow-y-auto" aria-label="Main navigation">
-          {PRACTICE_GROUPS.map((group) => (
+          {groups.map((group) => (
             <div key={group.label} className="space-y-1">
               <p className="px-3 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                 {group.label}

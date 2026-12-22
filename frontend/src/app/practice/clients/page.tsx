@@ -48,8 +48,8 @@ export default function ClientMasterPage() {
   const [tan, setTan] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [assignedAccountant, setAssignedAccountant] = useState('Rahul Verma');
-  const [responsiblePartner, setResponsiblePartner] = useState('CA Kailash Nath');
+  const [assignedAccountant, setAssignedAccountant] = useState('');
+  const [responsiblePartner, setResponsiblePartner] = useState('');
 
   // Bulk Migration Modal & History Drawer
   const [showBulkModal, setShowBulkModal] = useState(false);
@@ -380,8 +380,8 @@ export default function ClientMasterPage() {
                           )}
                         </td>
                         <td className="py-3 px-4 text-[11px]">
-                          <p className="text-slate-800 font-medium">CA: {c.responsible_partner || 'CA Kailash'}</p>
-                          <p className="text-slate-500">Staff: {c.assigned_accountant || 'Rahul'}</p>
+                          <p className="text-slate-800 font-medium">CA: {c.responsible_partner || 'Unassigned'}</p>
+                          <p className="text-slate-500">Staff: {c.assigned_accountant || 'Unassigned'}</p>
                         </td>
                         <td className="py-3 px-4 text-right">
                           <Button size="sm" variant="secondary" onClick={() => handleOpen360(c)} className="text-xs">

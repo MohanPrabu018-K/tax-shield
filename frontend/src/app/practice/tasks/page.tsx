@@ -24,7 +24,7 @@ export default function ProfessionalTasksPage() {
   const [clientName, setClientName] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [priority, setPriority] = useState('high');
-  const [assignedTo, setAssignedTo] = useState('Rahul Verma');
+  const [assignedTo, setAssignedTo] = useState('');
   const [serviceCategory, setServiceCategory] = useState('gst');
 
   const loadTasks = async () => {
@@ -131,7 +131,7 @@ export default function ProfessionalTasksPage() {
                       </div>
                       <h3 className="text-sm font-bold text-slate-900">{t.title}</h3>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                        <span>Client: <strong className="text-slate-800">{t.client_name || 'Acme'}</strong></span>
+                        <span>Client: <strong className="text-slate-800">{t.client_name || '—'}</strong></span>
                         <span>Assignee: <strong className="text-slate-800">{t.assigned_to}</strong></span>
                         {t.due_date && <span className="text-rose-600 font-medium">Due: {t.due_date}</span>}
                       </div>

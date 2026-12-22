@@ -61,24 +61,21 @@ export default function PracticeDashboardPage() {
     );
   }
 
+  // Real API data only — never fabricated KPIs. Zeros render honestly when
+  // the workspace is new/empty (see Attention Center empty state below).
   const kpis = data?.practice_kpis || {
-    total_clients: 125,
-    active_clients: 112,
-    open_tasks: 28,
-    overdue_tasks: 4,
-    pending_reviews: 9,
-    pending_documents: 14,
-    total_billed: 450000,
-    total_collected: 360000,
-    total_outstanding: 90000,
+    total_clients: 0,
+    active_clients: 0,
+    open_tasks: 0,
+    overdue_tasks: 0,
+    pending_reviews: 0,
+    pending_documents: 0,
+    total_billed: 0,
+    total_collected: 0,
+    total_outstanding: 0,
   };
 
-  const urgentItems = data?.urgent_items || [
-    { type: 'OVERDUE_TASK', title: 'October GSTR-3B Filing', client_name: 'Acme Industrial Pvt Ltd', due_date: '2024-11-20', assigned_to: 'Rahul Verma', urgency: 'CRITICAL' },
-    { type: 'PENDING_REVIEW', title: 'Q2 Form 26Q TDS Return', client_name: 'Zenith Consulting LLP', reviewer: 'CA Kailash Nath', urgency: 'HIGH' },
-    { type: 'PENDING_REVIEW', title: 'Tax Audit Workpaper Sec 44AB', client_name: 'Bharat Steel Traders', reviewer: 'CA Kailash Nath', urgency: 'HIGH' },
-    { type: 'OVERDUE_FEES', title: 'Outstanding Professional Fees > 60 Days: ₹45,000', urgency: 'MEDIUM' },
-  ];
+  const urgentItems = data?.urgent_items || [];
 
   return (
     <DashboardLayout>
@@ -95,7 +92,7 @@ export default function PracticeDashboardPage() {
               )}
             </div>
             <h1 className="text-2xl font-bold mt-1 text-white">
-              {profile?.firm_name || 'Kailash & Associates, Chartered Accountants'}
+              {profile?.firm_name || 'Your Practice — set up your firm profile'}
             </h1>
             <p className="text-xs text-slate-300 mt-0.5">
               Connected Practice Management • Direct Tax • GST • Audits • Client Vault
@@ -203,6 +200,16 @@ export default function PracticeDashboardPage() {
             </span>
           </CardHeader>
           <CardContent className="p-0">
+            {urgentItems.length === 0 && (
+              <div className="p-6 text-center">
+                <ShieldCheck className="h-8 w-8 text-emerald-500 mx-auto mb-2" />
+                <p className="text-sm font-medium text-slate-700">No urgent items right now</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Overdue tasks, pending reviews and fee ageing will appear here as soon as they exist.
+                  {kpis.total_clients === 0 && ' Add your first client to get started.'}
+                </p>
+              </div>
+            )}
             <div className="divide-y divide-slate-100">
               {urgentItems.map((item: any, idx: number) => (
                 <div key={idx} className="p-4 hover:bg-slate-50/60 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3">

@@ -73,6 +73,15 @@ cp frontend/.env.example frontend/.env.local
 
 Key variables: `SECRET_KEY` (≥32 random chars; production start-up refuses insecure defaults), `VAULT_ENCRYPTION_KEY` (required in production), `ADMIN_EMAILS` (explicit platform-admin list; empty = no email-based admins), `MONGODB_URL`, `MONGODB_DB_NAME`, `FRONTEND_URL`, `BACKUP_SEAL_SECRET`. Full list: `SECURITY_AND_OPERATIONS.md`.
 
+## Pitch demo (isolated, synthetic)
+
+```bash
+# backend running against a DEMO database only — never production
+python scripts/seed_pitch_demo.py
+```
+
+Creates a firm-owner account (`demo.owner@taxshield.demo` / `DemoPitch2026!`), three clients, compliance tasks, an invoice, a notice, portal requests/reports and a linked client user (`demo.client@apex.demo` / `DemoClient2026!`). See `PRODUCT_DOCUMENTATION.md` → *Demo accounts & seeded pitch data*.
+
 ## Testing
 
 ```powershell

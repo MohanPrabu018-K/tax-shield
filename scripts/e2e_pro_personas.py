@@ -17,7 +17,10 @@ from playwright.sync_api import sync_playwright
 
 API = os.environ.get("E2E_API_URL", "http://localhost:8000/api")
 WEB = os.environ.get("E2E_WEB_URL", "http://localhost:3000")
-OUT = os.path.join(os.path.dirname(__file__), "..", "docs", "final", "evidence")
+OUT = os.environ.get(
+    "E2E_EVIDENCE_DIR",
+    os.path.join(os.environ.get("TEMP", "."), "taxshield-e2e-evidence"),
+)
 os.makedirs(OUT, exist_ok=True)
 
 OWNER = {"email": "e2e.owner@mehtaca.in", "name": "E2E CA Owner", "password": "E2eOwnerPass2026!"}
@@ -70,7 +73,7 @@ def main():
         page = browser.new_page(viewport={"width": 1440, "height": 950})
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-        page.goto(f"{WEB}/login", wait_until="networkidle", timeout=60000)
+        page.goto(f"{WEB}/login", wait_until="domcontentloaded", timeout=60000)
         page.fill('input[type="email"]', OWNER["email"])
         page.fill('input[type="password"]', OWNER["password"])
         page.click('button[type="submit"]')
@@ -88,7 +91,7 @@ def main():
 
         for path, needle in pages:
             try:
-                page.goto(f"{WEB}{path}", wait_until="networkidle", timeout=60000)
+                page.goto(f"{WEB}{path}", wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(1500)
                 body = page.inner_text("body")
                 ok = needle.lower() in body.lower()
@@ -100,7 +103,7 @@ def main():
 
         # Portal as firm preview (owner sees first client workspace)
         try:
-            page.goto(f"{WEB}/portal", wait_until="networkidle", timeout=60000)
+            page.goto(f"{WEB}/portal", wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(2000)
             body = page.inner_text("body")
             check("portal page renders", "client portal" in body.lower() and "E2E Apex" in body)

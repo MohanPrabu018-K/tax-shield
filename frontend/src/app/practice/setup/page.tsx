@@ -10,21 +10,23 @@ import { Input } from '@/components/ui/Input';
 import { Check, ChevronRight, ChevronLeft, Building2, UserCheck, ShieldCheck, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { MfaSettingsCard } from '@/components/security/MfaSettingsCard';
+import { useAuth } from '@/lib/auth';
 
 export default function PracticeSetupWizardPage() {
   const router = useRouter();
+  const { user } = useAuth();
   const [step, setStep] = useState(1);
   const [saving, setSaving] = useState(false);
 
-  // Form State
-  const [firmName, setFirmName] = useState('Kailash & Associates, Chartered Accountants');
+  // Form State — start from the signed-in user, never a sample firm.
+  const [firmName, setFirmName] = useState('');
   const [firmType, setFirmType] = useState('partnership');
-  const [icaiFrn, setIcaiFrn] = useState('012345S');
-  const [primaryContact, setPrimaryContact] = useState('CA Kailash Nath');
-  const [email, setEmail] = useState('kailash@kailashca.in');
-  const [phone, setPhone] = useState('+91 9876543210');
-  const [city, setCity] = useState('Mumbai');
-  const [state, setState] = useState('Maharashtra');
+  const [icaiFrn, setIcaiFrn] = useState('');
+  const [primaryContact, setPrimaryContact] = useState(user?.name || '');
+  const [email, setEmail] = useState(user?.email || '');
+  const [phone, setPhone] = useState('');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
 
   // Services
   const [selectedServices, setSelectedServices] = useState<string[]>([
@@ -32,10 +34,9 @@ export default function PracticeSetupWizardPage() {
   ]);
 
   // Partners & Staff
-  const [partners, setPartners] = useState([
-    { name: 'CA Kailash Nath', membership: '123456', cop: 'active' },
-    { name: 'CA Sunita Sharma', membership: '654321', cop: 'active' },
-  ]);
+  const [partners, setPartners] = useState<{ name: string; membership: string; cop: string }[]>(
+    user?.name ? [{ name: user.name, membership: '', cop: 'active' }] : []
+  );
 
   const toggleService = (code: string) => {
     setSelectedServices((prev) =>

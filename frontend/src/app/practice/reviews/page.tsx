@@ -93,7 +93,7 @@ export default function MakerCheckerReviewQueuePage() {
                         <span className="text-xs font-bold text-slate-900">{t.title}</span>
                       </div>
                       <p className="text-xs text-slate-600">
-                        Client: <strong className="text-slate-900">{t.client_name || 'Acme Industrial'}</strong> • Prepared by:{' '}
+                        Client: <strong className="text-slate-900">{t.client_name || '—'}</strong> • Prepared by:{' '}
                         <span className="font-semibold text-blue-700">{t.assigned_to || 'Staff Accountant'}</span>
                       </p>
                       {t.checklist && (

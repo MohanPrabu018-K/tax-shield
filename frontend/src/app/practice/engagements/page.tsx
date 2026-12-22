@@ -26,7 +26,7 @@ export default function EngagementsServiceCatalogPage() {
   const [scope, setScope] = useState('GSTR-1, GSTR-3B, GSTR-2B reconciliation, ITC optimization');
   const [agreedFee, setAgreedFee] = useState('15000');
   const [feeType, setFeeType] = useState('recurring_monthly');
-  const [assignedStaff, setAssignedStaff] = useState('Rahul Verma');
+  const [assignedStaff, setAssignedStaff] = useState('');
 
   const loadData = async () => {
     setLoading(true);
@@ -129,7 +129,7 @@ export default function EngagementsServiceCatalogPage() {
                       {engagements.map((e) => (
                         <tr key={e.id || e._id} className="hover:bg-slate-50 transition-colors">
                           <td className="py-3 px-4 font-mono font-bold text-slate-800">{e.engagement_code}</td>
-                          <td className="py-3 px-4 font-bold text-slate-900">{e.client_name || 'Acme'}</td>
+                          <td className="py-3 px-4 font-bold text-slate-900">{e.client_name || '—'}</td>
                           <td className="py-3 px-4">
                             <p className="font-semibold text-slate-900">{e.service_name}</p>
                             <p className="text-[11px] text-slate-500 line-clamp-1">{e.scope}</p>

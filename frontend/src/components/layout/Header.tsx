@@ -3,9 +3,10 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Menu, Bell, Search, User, LogOut, LayoutDashboard, CreditCard, FolderOpen, ShieldCheck, CalendarCheck, BarChart3, Settings, MessageCircle } from 'lucide-react';
+import { Menu, Bell, Search, User, LogOut } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
+import { visibleGroups } from '@/components/layout/Sidebar';
 
 const TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard',
@@ -36,22 +37,47 @@ const TITLES: Record<string, string> = {
   '/scenarios': 'Scenarios',
   '/assistant': 'Assistant',
   '/practice': 'CA Practice',
+  '/practice/clients': 'Client Master 360°',
+  '/practice/tasks': 'Tasks',
+  '/practice/team': 'Team Workload',
+  '/practice/reviews': 'Review Queue',
+  '/practice/workpapers': 'Audit Workpapers',
+  '/practice/gst': 'GST Practice Desk',
+  '/practice/tds': 'TDS Practice Desk',
+  '/practice/tax': 'Income Tax Desk',
+  '/practice/udin': 'UDIN Tracker',
+  '/practice/calendar': 'Compliance Calendar',
+  '/practice/notices': 'Notice & Litigation Tracker',
+  '/practice/tally': 'Tally Companion',
+  '/practice/communications': 'Client Communications',
+  '/practice/statutory': 'Statutory File Preparation',
+  '/practice/vault': 'DSC & Credential Vault',
+  '/practice/mca': 'ROC / MCA Tracker',
+  '/practice/advance-tax': 'Advance Tax',
+  '/practice/doc-intel': 'Document Intelligence',
+  '/practice/finance': 'Practice Finance',
+  '/practice/engagements': 'Engagements',
+  '/practice/crm': 'Leads & CRM',
+  '/practice/setup': 'Practice Setup',
+  '/portal': 'Client Portal',
   '/billing': 'Billing',
   '/support': 'Support',
   '/admin': 'Admin Console',
   '/settings': 'Settings',
 };
 
-const MOBILE_NAV = [
-  { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-  { name: 'Transactions', href: '/transactions', icon: CreditCard },
-  { name: 'Invoices', href: '/invoices', icon: FolderOpen },
-  { name: 'Compliance', href: '/compliance', icon: ShieldCheck },
-  { name: 'Deadlines', href: '/deadlines', icon: CalendarCheck },
-  { name: 'Reports', href: '/reports', icon: BarChart3 },
-  { name: 'Assistant', href: '/assistant', icon: MessageCircle },
-  { name: 'Settings', href: '/settings', icon: Settings },
-];
+/** Longest-prefix title lookup so sub-routes get their desk name. */
+function titleForPath(pathname: string): string {
+  let best = '';
+  let bestLen = -1;
+  for (const [prefix, title] of Object.entries(TITLES)) {
+    if ((pathname === prefix || pathname.startsWith(prefix + '/')) && prefix.length > bestLen) {
+      best = title;
+      bestLen = prefix.length;
+    }
+  }
+  return best || 'Tax Shield';
+}
 
 export function Header() {
   const pathname = usePathname();
@@ -60,7 +86,8 @@ export function Header() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
-  const currentTitle = TITLES[pathname] || 'Tax Shield';
+  const currentTitle = titleForPath(pathname);
+  const mobileGroups = visibleGroups(null);
 
   return (
     <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-sm border-b border-gray-200">
@@ -142,27 +169,36 @@ export function Header() {
       </div>
 
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-gray-100 py-4 px-4">
-          <nav className="space-y-2" aria-label="Mobile navigation">
-            {MOBILE_NAV.map((item) => {
-              const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
-              return (
-                <Link
-                  key={item.name}
-                  href={item.href}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={cn(
-                    'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium',
-                    isActive
-                      ? 'bg-primary-50 text-primary-700'
-                      : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-                  )}
-                >
-                  <item.icon className="h-5 w-5" />
-                  {item.name}
-                </Link>
-              );
-            })}
+        <div className="lg:hidden border-t border-gray-100 py-3 px-4 max-h-[70vh] overflow-y-auto">
+          <nav className="space-y-4" aria-label="Mobile navigation">
+            {mobileGroups.map((group) => (
+              <div key={group.label}>
+                <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                  {group.label}
+                </p>
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const isActive = pathname === item.href || (item.href !== '/practice' && pathname.startsWith(item.href + '/'));
+                    return (
+                      <Link
+                        key={item.name}
+                        href={item.href}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={cn(
+                          'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium',
+                          isActive
+                            ? 'bg-primary-50 text-primary-700'
+                            : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                        )}
+                      >
+                        <item.icon className="h-4 w-4 shrink-0" />
+                        {item.name}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </nav>
         </div>
       )}

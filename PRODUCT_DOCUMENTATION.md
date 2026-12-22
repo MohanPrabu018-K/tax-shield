@@ -66,6 +66,23 @@ POS (standalone) — **Deprecated** · Inventory (standalone) — **Deprecated**
 
 `/portal` — clients see only their own workspace: pending document requests with secure uploads, compliance tasks (upcoming/overdue), open professional-fee invoices, delivered reports, engagement letters awaiting approval, and message/comment threads. Firm staff can preview a client workspace under the same ACL rules.
 
+## Demo accounts & seeded pitch data
+
+For presentations, seed an **isolated demo database** (never production) with:
+
+```bash
+python scripts/seed_pitch_demo.py   # backend on :8000, DEMO database only
+```
+
+This creates a coherent synthetic workspace: firm-owner account, three clients (company/LLP/individual), compliance tasks (incl. one overdue GSTR-3B), a practice-fee invoice, a GST notice, a portal document request, a delivered report, an engagement letter awaiting approval, and a linked client-portal user.
+
+| Demo account | Email | Password | Role |
+|---|---|---|---|
+| Firm owner | `demo.owner@taxshield.demo` | `DemoPitch2026!` | Firm Owner (real RBAC context in sidebar) |
+| Client user | `demo.client@apex.demo` | `DemoClient2026!` | Client (sees only Apex Precision workspace) |
+
+The practice dashboard and Attention Center render **real API data only** — empty workspaces show zeros and honest empty states; no fabricated KPIs or sample clients are presented as data. Sidebar navigation is filtered by the signed-in user's real RBAC permissions and plan entitlements (`/api/rbac/me`); client-role users see only their portal surface.
+
 ## Known limitations (unresolved, preserved honestly)
 
 1. No government-portal filing or challan verification; statutory outputs require official-utility validation.

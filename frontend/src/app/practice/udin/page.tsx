@@ -125,7 +125,7 @@ export default function UDINTrackerPage() {
                         <td className="py-3 px-4 font-mono font-bold text-emerald-800">
                           {r.udin}
                         </td>
-                        <td className="py-3 px-4 font-medium text-slate-900">{r.client_name || 'Acme'}</td>
+                        <td className="py-3 px-4 font-medium text-slate-900">{r.client_name || '—'}</td>
                         <td className="py-3 px-4 text-slate-700">{r.document_type}</td>
                         <td className="py-3 px-4 text-slate-700">{r.signing_ca}</td>
                         <td className="py-3 px-4 text-slate-500">{r.document_date}</td>
