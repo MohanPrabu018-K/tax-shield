@@ -14,12 +14,9 @@ import { Badge } from '@/components/ui/Badge';
 import { PageLoading } from '@/components/ui/State';
 import {
   AlertTriangle,
-  RefreshCw,
   CheckCircle2,
-  Layers,
   Download,
   FileCode2,
-  MessageSquare,
   ShieldAlert,
   History,
 } from 'lucide-react';
@@ -39,25 +36,20 @@ export default function GSTPracticeDeskPage() {
   const [anomalies, setAnomalies] = useState<Array<{ type: string; ref: string; detail: string }>>([]);
   const [loading, setLoading] = useState(true);
 
-  // 8-Way Recon state
-  const [reconResults, setReconResults] = useState<any>(null);
-  const [runningRecon, setRunningRecon] = useState(false);
-  const [sendingVendorIdx, setSendingVendorIdx] = useState<number | null>(null);
-  const [vendorPhone, setVendorPhone] = useState('+919820000000');
-
   // Statutory Preparation & Export state
   const [selectedClientId, setSelectedClientId] = useState<string>('');
   const [exportType, setExportType] = useState<StatutoryExportType>('GSTR1_JSON');
-  const [financialYear, setFinancialYear] = useState('2024-25');
-  const [taxPeriod, setTaxPeriod] = useState('102024');
+  const [financialYear, setFinancialYear] = useState('');
+  const [taxPeriod, setTaxPeriod] = useState('');
+  const [invoicesJson, setInvoicesJson] = useState('');
   const [gstinOverride, setGstinOverride] = useState('');
-  const [booksTurnover, setBooksTurnover] = useState('1000000');
-  const [gstr9Turnover, setGstr9Turnover] = useState('1000000');
-  const [outwardTaxable, setOutwardTaxable] = useState('100000');
-  const [outwardCgst, setOutwardCgst] = useState('9000');
-  const [outwardSgst, setOutwardSgst] = useState('9000');
-  const [itcCgst, setItcCgst] = useState('4500');
-  const [itcSgst, setItcSgst] = useState('4500');
+  const [booksTurnover, setBooksTurnover] = useState('');
+  const [gstr9Turnover, setGstr9Turnover] = useState('');
+  const [outwardTaxable, setOutwardTaxable] = useState('');
+  const [outwardCgst, setOutwardCgst] = useState('');
+  const [outwardSgst, setOutwardSgst] = useState('');
+  const [itcCgst, setItcCgst] = useState('');
+  const [itcSgst, setItcSgst] = useState('');
 
   const [generating, setGenerating] = useState(false);
   const [latestExport, setLatestExport] = useState<StatutoryExportRecord | null>(null);
@@ -83,11 +75,11 @@ export default function GSTPracticeDeskPage() {
       if (clientRes.status === 'fulfilled') {
         const list = Array.isArray(clientRes.value) ? clientRes.value : [];
         const gstClients = list.filter((c: any) => c.gstin);
-        setClients(gstClients.length > 0 ? gstClients : list);
-        if (!selectedClientId && (gstClients[0] || list[0])) {
-          const first = gstClients[0] || list[0];
-          setSelectedClientId(first.id || first._id || '');
-          if (first.gstin) setGstinOverride(first.gstin);
+        setClients(gstClients);
+        if (!gstClients.some((client: any) => (client.id || client._id) === selectedClientId)) {
+          const first = gstClients[0];
+          setSelectedClientId(first ? first.id || first._id || '' : '');
+          setGstinOverride(first?.gstin || '');
         }
       }
 
@@ -122,56 +114,49 @@ export default function GSTPracticeDeskPage() {
     }
   };
 
-  const handleRunRecon = async () => {
-    setRunningRecon(true);
-    try {
-      const sampleBooks = [
-        { invoice_number: 'INV-2024-001', vendor_gstin: '27AABCS1429B1ZB', total_tax: 18000, is_blocked_17_5: false },
-        { invoice_number: 'INV-2024-002', vendor_gstin: '27AABCT2411C1ZC', total_tax: 24500, is_blocked_17_5: false },
-        { invoice_number: 'INV-2024-003', vendor_gstin: '27AABCL3890D1ZD', total_tax: 5400, is_blocked_17_5: true, category: 'motor_vehicles' },
-        { invoice_number: 'INV-2024-004', vendor_gstin: '27AABCE4109E1ZE', total_tax: 32000, is_blocked_17_5: false },
-      ];
-      const sample2B = [
-        { invoice_number: 'INV-2024-001', vendor_gstin: '27AABCS1429B1ZB', total_tax: 18000 },
-        { invoice_number: 'INV-2024-002', vendor_gstin: '27AABCT2411C1ZC', total_tax: 21000 },
-        { invoice_number: 'INV-2024-999', vendor_gstin: '27AABCZ9999Z1ZZ', total_tax: 12000 },
-      ];
-
-      const res = await api.run8WayGSTRecon({
-        books_records: sampleBooks,
-        portal_2b_records: sample2B,
-      });
-      setReconResults(res);
-      toast.success('8-Way GSTR-2B Reconciliation Completed');
-    } catch {
-      toast.error('Reconciliation engine call failed');
-    } finally {
-      setRunningRecon(false);
-    }
-  };
-
-  const handleSendVendorWhatsApp = async (item: any, idx: number) => {
-    setSendingVendorIdx(idx);
-    try {
-      await statutoryApi.sendReminder({
-        client_id: selectedClientId || undefined,
-        channel: 'whatsapp',
-        recipient: vendorPhone.trim() || '+919820000000',
-        template_key: 'gst_vendor_followup',
-        subject: `GSTR-1 Filing Reminder: ${item.invoice_number}`,
-        body: `Reminder: Invoice ${item.invoice_number} (GSTIN ${item.vendor_gstin || 'N/A'}, Tax Rs.${item.total_tax || 0}) is missing in GSTR-2B. Please upload in GSTR-1 to avoid ITC hold.`,
-        related_entity: { type: 'gst_recon_invoice', id: String(item.invoice_number || idx) },
-      });
-      toast.success(`Vendor WhatsApp reminder logged for ${item.invoice_number}`);
-    } catch (err: any) {
-      const msg = err?.response?.data?.detail || err?.response?.data?.error || 'Could not dispatch communication reminder';
-      toast.error(typeof msg === 'string' ? msg : 'Communication dispatch failed');
-    } finally {
-      setSendingVendorIdx(null);
-    }
-  };
-
   const handleGenerateStatutory = async () => {
+    if (!selectedClientId) {
+      toast.error('Select a GST-registered client before preparing an export.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}$/.test(financialYear) || !gstinOverride.trim()) {
+      toast.error('Enter the financial year and confirm the client GSTIN.');
+      return;
+    }
+    if (
+      (exportType === 'GSTR1_JSON' || exportType === 'GSTR3B_JSON') &&
+      !/^(0[1-9]|1[0-2])\d{4}$/.test(taxPeriod.trim())
+    ) {
+      toast.error('Enter the tax period in MMYYYY format.');
+      return;
+    }
+    const numericInputs = exportType === 'GSTR3B_JSON'
+      ? [outwardTaxable, outwardCgst, outwardSgst, itcCgst, itcSgst]
+      : exportType === 'GSTR9_SUMMARY'
+        ? [booksTurnover, outwardCgst, outwardSgst, itcCgst, itcSgst]
+        : exportType === 'GSTR9C_RECON'
+          ? [booksTurnover, gstr9Turnover, outwardCgst, outwardSgst, itcCgst, itcSgst]
+          : [];
+    if (numericInputs.some((value) => !value.trim() || !Number.isFinite(Number(value)) || Number(value) < 0)) {
+      toast.error('Enter valid, non-negative source amounts for this export.');
+      return;
+    }
+
+    let invoices: unknown[] | undefined;
+    if (exportType === 'GSTR1_JSON') {
+      try {
+        const parsed = JSON.parse(invoicesJson);
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          toast.error('Add at least one source invoice as a JSON array before preparing GSTR-1.');
+          return;
+        }
+        invoices = parsed;
+      } catch {
+        toast.error('Enter valid invoice JSON before preparing GSTR-1.');
+        return;
+      }
+    }
+
     setGenerating(true);
     try {
       const dataPayload: Record<string, unknown> = {
@@ -181,6 +166,7 @@ export default function GSTPracticeDeskPage() {
       if (exportType === 'GSTR1_JSON') {
         dataPayload.fp = taxPeriod;
         dataPayload.tax_period = taxPeriod;
+        dataPayload.invoices = invoices;
       } else if (exportType === 'GSTR3B_JSON') {
         dataPayload.ret_period = taxPeriod;
         dataPayload.tax_period = taxPeriod;
@@ -247,23 +233,12 @@ export default function GSTPracticeDeskPage() {
           <div>
             <h1 className="text-2xl font-bold text-slate-900">GST Practice Desk</h1>
             <p className="text-xs text-slate-500">
-              Live GST portfolio, 8-way GSTR-2B reconciliation, contextual anomaly alerts, and GSTR-1/3B/9/9C preparation
+              Live GST portfolio, contextual anomaly alerts, and GSTR-1/3B/9/9C preparation
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={loadDeskData} disabled={loading}>
-              Refresh Desk
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleRunRecon}
-              disabled={runningRecon}
-              className="bg-emerald-600 hover:bg-emerald-500 text-white"
-            >
-              <RefreshCw className={`h-4 w-4 mr-1.5 ${runningRecon ? 'animate-spin' : ''}`} />
-              Run 8-Way Recon Engine
-            </Button>
-          </div>
+          <Button size="sm" variant="secondary" onClick={loadDeskData} disabled={loading}>
+            Refresh Desk
+          </Button>
         </div>
 
         {/* Live KPI Row */}
@@ -320,85 +295,14 @@ export default function GSTPracticeDeskPage() {
           </Card>
         )}
 
-        {/* 8-Way Recon Output */}
-        {reconResults && (
-          <Card className="border-2 border-emerald-500 shadow-md bg-white">
-            <CardHeader className="bg-emerald-50/70 border-b border-emerald-100 px-5 py-3.5 flex flex-row items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Layers className="h-5 w-5 text-emerald-600" />
-                <CardTitle className="text-sm font-bold text-emerald-950">
-                  8-Way GSTR-2B Reconciliation Engine Report
-                </CardTitle>
-              </div>
-              <Badge variant="success">
-                {reconResults.matched_count} Matched / {reconResults.exception_count} Exceptions
-              </Badge>
-            </CardHeader>
-            <CardContent className="p-4 space-y-4">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div className="bg-emerald-50 p-2.5 rounded border border-emerald-200">
-                  <p className="text-slate-500 font-semibold uppercase text-[10px]">1. MATCHED</p>
-                  <p className="text-lg font-bold text-emerald-800">{reconResults.matched?.length || 0}</p>
-                </div>
-                <div className="bg-rose-50 p-2.5 rounded border border-rose-200">
-                  <p className="text-slate-500 font-semibold uppercase text-[10px]">2. MISSING IN 2B</p>
-                  <p className="text-lg font-bold text-rose-800">{reconResults.missing_in_portal_data?.length || 0}</p>
-                </div>
-                <div className="bg-amber-50 p-2.5 rounded border border-amber-200">
-                  <p className="text-slate-500 font-semibold uppercase text-[10px]">3. VALUE MISMATCH</p>
-                  <p className="text-lg font-bold text-amber-800">{reconResults.value_mismatches?.length || 0}</p>
-                </div>
-                <div className="bg-purple-50 p-2.5 rounded border border-purple-200">
-                  <p className="text-slate-500 font-semibold uppercase text-[10px]">4. BLOCKED SEC 17(5)</p>
-                  <p className="text-lg font-bold text-purple-800">{reconResults.itc_review_required?.length || 0}</p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <label className="font-semibold text-slate-600">Vendor WhatsApp Number:</label>
-                <input
-                  type="text"
-                  value={vendorPhone}
-                  onChange={(e) => setVendorPhone(e.target.value)}
-                  className="border border-slate-300 rounded px-2 py-1 text-xs font-mono"
-                  placeholder="+919820000000"
-                />
-              </div>
-
-              <div className="text-xs space-y-2">
-                <p className="font-bold text-slate-800">Identified Discrepancies &amp; Vendor Follow-up:</p>
-                {reconResults.missing_in_portal_data?.map((m: any, idx: number) => (
-                  <div key={idx} className="p-2.5 bg-slate-50 rounded border border-slate-200 flex justify-between items-center gap-3">
-                    <div>
-                      <span className="font-bold text-slate-900">{m.invoice_number}</span> — Vendor hasn&apos;t filed in GSTR-1.{' '}
-                      <span className="text-rose-600 font-medium">
-                        Tax at Risk: ₹{Number(m.total_tax || 0).toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="text-xs"
-                      disabled={sendingVendorIdx === idx}
-                      onClick={() => handleSendVendorWhatsApp(m, idx)}
-                    >
-                      <MessageSquare className="h-3.5 w-3.5 mr-1" />
-                      {sendingVendorIdx === idx ? 'Sending...' : 'Send Vendor WhatsApp'}
-                    </Button>
-                  </div>
-                ))}
-                {reconResults.itc_review_required?.map((m: any, idx: number) => (
-                  <div key={idx} className="p-2.5 bg-purple-50 rounded border border-purple-200 flex justify-between items-center text-purple-900">
-                    <div>
-                      <span className="font-bold">{m.books?.invoice_number}</span> — Blocked under Section 17(5) ({m.books?.category}). Ineligible for ITC.
-                    </div>
-                    <Badge variant="medium">Ineligible ITC</Badge>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        )}
+        <Card className="border border-slate-200 bg-slate-50">
+          <CardContent className="p-4">
+            <p className="text-sm font-semibold text-slate-800">GSTR-2B reconciliation is not available in this desk yet.</p>
+            <p className="mt-1 text-xs text-slate-600">
+              This workspace does not yet connect imported books and GSTR-2B source records. No sample reconciliation results or vendor reminders are shown.
+            </p>
+          </CardContent>
+        </Card>
 
         {/* Statutory GST Preparation & Export Panel */}
         <Card className="border border-slate-200 shadow-sm bg-white">
@@ -427,7 +331,7 @@ export default function GSTPracticeDeskPage() {
                   onChange={(e) => handleClientChange(e.target.value)}
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
                 >
-                  <option value="">Firm / Self Workspace</option>
+                  <option value="">Select a GST-registered client</option>
                   {clients.map((c) => (
                     <option key={c.id || c._id} value={c.id || c._id}>
                       {c.name} {c.gstin ? `(${c.gstin})` : ''}
@@ -455,7 +359,7 @@ export default function GSTPracticeDeskPage() {
                   type="text"
                   value={financialYear}
                   onChange={(e) => setFinancialYear(e.target.value)}
-                  placeholder="2024-25"
+                  placeholder="e.g. 2026-27"
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono"
                 />
               </div>
@@ -468,7 +372,7 @@ export default function GSTPracticeDeskPage() {
                     type="text"
                     value={taxPeriod}
                     onChange={(e) => setTaxPeriod(e.target.value)}
-                    placeholder="102024"
+                    placeholder="MMYYYY"
                     className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono"
                   />
                 ) : (
@@ -496,6 +400,18 @@ export default function GSTPracticeDeskPage() {
                   />
                 </div>
               )}
+              {exportType === 'GSTR1_JSON' && (
+                <div className="sm:col-span-2 lg:col-span-5">
+                  <label className="block font-semibold text-slate-700 mb-1">Source invoices (JSON array)</label>
+                  <textarea
+                    value={invoicesJson}
+                    onChange={(e) => setInvoicesJson(e.target.value)}
+                    rows={4}
+                    className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono text-xs"
+                    placeholder='Paste source invoice records, e.g. [{"invoice_number":"INV-001","invoice_date":"2026-04-01","taxable_value":1000,"igst":180}]'
+                  />
+                </div>
+              )}
               {exportType === 'GSTR3B_JSON' && (
                 <>
                   <div>
@@ -514,7 +430,7 @@ export default function GSTPracticeDeskPage() {
                     <label className="block font-semibold text-slate-700 mb-1">ITC CGST+SGST (₹)</label>
                     <input
                       type="number"
-                      value={Number(itcCgst) + Number(itcSgst)}
+                      value={itcCgst === '' && itcSgst === '' ? '' : String(Number(itcCgst || 0) + Number(itcSgst || 0))}
                       onChange={(e) => {
                         const half = (Number(e.target.value || 0) / 2).toFixed(2);
                         setItcCgst(half);

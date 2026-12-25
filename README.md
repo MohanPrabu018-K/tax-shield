@@ -7,7 +7,7 @@ TaxShield Professional is a **Tally companion** (not a Tally replacement) and an
 ## Main capabilities
 
 - **Practice core:** client master (360°), engagements, tasks (12-stage), team workload, review queue with maker–checker (SQC-1), audit workpapers (SA 230), UDIN tracker.
-- **Compliance desks:** GST (8-way reconciliation), TDS, Income Tax, versioned compliance calendar generating recurring tasks from a reviewable rules registry.
+- **Compliance desks:** GST, TDS, Income Tax, versioned compliance calendar generating recurring tasks from a reviewable rules registry. Statutory drafts require practitioner-entered client data; forms do not seed sample values.
 - **Notice & Litigation Tracker:** IT/GST/TDS/ROC/other notices, deadlines, hearings, draft replies with reviewer approval, manual submission recording (never auto-submitted), dashboard + activity/audit trails.
 - **Tally companion:** XML import/export round-trip with preview, ledger/voucher-type mapping, duplicate detection, validation reports, rollback and trial-balance reconciliation.
 - **Client migration:** bulk CSV/XLSX onboarding with templates, field mapping, PAN/GSTIN/TAN validation, duplicate-safe import (never silent overwrite), XXE-guarded parsers.
@@ -103,6 +103,8 @@ See `DEVELOPMENT_GUIDE.md` for the full matrix.
 - **Mock delivery/payments by default** — email/WhatsApp/payment providers and e-signature are configuration-gated integrations, not live until configured and tested.
 - **Document Intelligence is partial** — no OCR for scanned PDFs (explicit error instead of fabricated values); extractions are never authoritative until human-confirmed.
 - **Branch UI deferred** — multi-branch architecture (`branch_id`, Enterprise feature) exists; admin UI is not in this release.
+- **GST reconciliation UI deferred** — the calculation endpoint accepts supplied records, but the GST desk does not import/link books and GSTR-2B source records or persist reconciliation runs. The desk does not show synthetic reconciliation results.
+- **Workpaper evidence attachments deferred** — the workpaper desk can create and list workpapers, but cannot attach supporting documents.
 - POS and standalone Inventory are **deprecated** (pages remain with banners; historical data preserved, navigation removed).
 
 Further detail: `PRODUCT_DOCUMENTATION.md` (features/status), `ARCHITECTURE.md` (system design), `SECURITY_AND_OPERATIONS.md` (security + operations).

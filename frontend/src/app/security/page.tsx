@@ -16,8 +16,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Sidebar } from '@/components/layout/Sidebar';
-import { Header } from '@/components/layout/Header';
+import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -443,15 +442,7 @@ export default function SecurityPage() {
 
   if (!authLoading && user) {
     return (
-      <div className="min-h-screen bg-gray-50">
-        <Sidebar />
-        <div className="lg:ml-64 transition-all duration-200">
-          <Header />
-          <main className="p-4 sm:p-6 lg:p-8" role="main">
-            {content}
-          </main>
-        </div>
-      </div>
+      <DashboardLayout>{content}</DashboardLayout>
     );
   }
 

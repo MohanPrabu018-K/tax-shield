@@ -1,6 +1,5 @@
 'use client';
 
-import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -26,7 +25,6 @@ import {
   Bell,
   UserCheck,
 } from 'lucide-react';
-import { apiHttp } from '@/lib/api/http';
 
 interface NavItem {
   name: string;
@@ -67,7 +65,7 @@ export const PRACTICE_GROUPS: NavGroup[] = [
   {
     label: 'Compliance Desks',
     items: [
-      { name: 'GST Practice Desk', href: '/practice/gst', icon: Receipt, badge: '8-Way' },
+      { name: 'GST Practice Desk', href: '/practice/gst', icon: Receipt },
       { name: 'TDS Practice Desk', href: '/practice/tds', icon: Droplets },
       { name: 'Income Tax Desk', href: '/practice/tax', icon: Scale },
       { name: 'UDIN Tracker', href: '/practice/udin', icon: ShieldCheck, badge: 'ICAI' },
@@ -123,7 +121,7 @@ export const PRACTICE_GROUPS: NavGroup[] = [
   },
 ];
 
-interface RbacMe {
+export interface RbacMe {
   role: string;
   role_label: string;
   plan: string;
@@ -133,10 +131,9 @@ interface RbacMe {
 }
 
 /** Client-portal roles only ever see their own workspace surface. */
-const CLIENT_ALLOWED_HREFS = new Set(['/portal', '/documents', '/notifications', '/settings']);
+export const CLIENT_ALLOWED_HREFS = new Set(['/portal', '/documents', '/notifications', '/settings']);
 
-export function visibleGroups(me: RbacMe | null): NavGroup[] {
-  if (!me) return PRACTICE_GROUPS;
+export function visibleGroups(me: RbacMe): NavGroup[] {
   const perms = new Set(me.permissions || []);
   const features = new Set(me.entitled_features || []);
   return PRACTICE_GROUPS.map((group) => ({
@@ -150,26 +147,16 @@ export function visibleGroups(me: RbacMe | null): NavGroup[] {
   })).filter((group) => group.items.length > 0);
 }
 
-export function Sidebar() {
+interface SidebarProps {
+  me: RbacMe | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}
+
+export function Sidebar({ me, loading, error, onRetry }: SidebarProps) {
   const pathname = usePathname();
-  const [me, setMe] = useState<RbacMe | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    apiHttp
-      .get('/rbac/me')
-      .then((res) => {
-        if (!cancelled) setMe(res.data);
-      })
-      .catch(() => {
-        /* Fall back to the full nav; the backend still enforces every route. */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const groups = visibleGroups(me);
+  const groups = me ? visibleGroups(me) : [];
 
   return (
     <aside className="fixed inset-y-0 left-0 z-50 w-64 bg-slate-900 text-slate-200 border-r border-slate-800 hidden lg:block" aria-label="Primary">
@@ -209,7 +196,20 @@ export function Sidebar() {
 
         {/* Nav Links */}
         <nav className="flex-1 px-3 py-3 space-y-4 overflow-y-auto" aria-label="Main navigation">
-          {groups.map((group) => (
+          {loading ? (
+            <p className="px-3 py-2 text-xs text-slate-400" role="status">Loading role-based navigation…</p>
+          ) : error ? (
+            <div className="px-3 py-2 text-xs text-rose-300" role="alert">
+              <p>{error}</p>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="mt-2 underline underline-offset-2 hover:text-white"
+              >
+                Retry
+              </button>
+            </div>
+          ) : groups.map((group) => (
             <div key={group.label} className="space-y-1">
               <p className="px-3 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
                 {group.label}

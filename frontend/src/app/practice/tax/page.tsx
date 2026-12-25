@@ -36,23 +36,23 @@ export default function IncomeTaxPracticeDeskPage() {
   // Statutory Export state (ITR_JSON or FORM_3CD_WORKPAPER)
   const [selectedClientId, setSelectedClientId] = useState('');
   const [exportType, setExportType] = useState<'ITR_JSON' | 'FORM_3CD_WORKPAPER'>('ITR_JSON');
-  const [financialYear, setFinancialYear] = useState('2024-25');
+  const [financialYear, setFinancialYear] = useState('');
   const [panOverride, setPanOverride] = useState('');
-  const [itrForm, setItrForm] = useState<'ITR-1' | 'ITR-3' | 'ITR-4'>('ITR-1');
-  const [regime, setRegime] = useState<'new' | 'old'>('new');
-  const [salaryIncome, setSalaryIncome] = useState('800000');
-  const [businessIncome, setBusinessIncome] = useState('0');
-  const [deductions, setDeductions] = useState('50000');
-  const [tdsPaid, setTdsPaid] = useState('20000');
+  const [itrForm, setItrForm] = useState<'' | 'ITR-1' | 'ITR-3' | 'ITR-4'>('');
+  const [regime, setRegime] = useState<'' | 'new' | 'old'>('');
+  const [salaryIncome, setSalaryIncome] = useState('');
+  const [businessIncome, setBusinessIncome] = useState('');
+  const [deductions, setDeductions] = useState('');
+  const [tdsPaid, setTdsPaid] = useState('');
 
   // Form 3CD specific fields
-  const [turnover, setTurnover] = useState('15000000');
-  const [netProfit, setNetProfit] = useState('1800000');
-  const [closingInventoryValue, setClosingInventoryValue] = useState('450000');
-  const [sec43bDisallowed, setSec43bDisallowed] = useState('0');
-  const [c44Total, setC44Total] = useState('1200000');
-  const [c44Registered, setC44Registered] = useState('900000');
-  const [c44Unregistered, setC44Unregistered] = useState('300000');
+  const [turnover, setTurnover] = useState('');
+  const [netProfit, setNetProfit] = useState('');
+  const [closingInventoryValue, setClosingInventoryValue] = useState('');
+  const [sec43bDisallowed, setSec43bDisallowed] = useState('');
+  const [c44Total, setC44Total] = useState('');
+  const [c44Registered, setC44Registered] = useState('');
+  const [c44Unregistered, setC44Unregistered] = useState('');
 
   const [generating, setGenerating] = useState(false);
   const [latestExport, setLatestExport] = useState<StatutoryExportRecord | null>(null);
@@ -106,10 +106,29 @@ export default function IncomeTaxPracticeDeskPage() {
   const handleClientChange = (cid: string) => {
     setSelectedClientId(cid);
     const found = clients.find((c) => (c.id || c._id) === cid);
-    if (found?.pan) setPanOverride(found.pan);
+    setPanOverride(found?.pan || '');
   };
 
   const handleGenerate = async () => {
+    if (!selectedClientId || !/^\d{4}-\d{2}$/.test(financialYear) || !panOverride.trim()) {
+      toast.error('Select a client and enter a valid financial year and PAN.');
+      return;
+    }
+    const requiredInputs = exportType === 'ITR_JSON'
+      ? [itrForm, regime, salaryIncome, businessIncome, deductions, tdsPaid]
+      : [turnover, netProfit, closingInventoryValue, sec43bDisallowed, c44Total, c44Registered, c44Unregistered];
+    const numericInputs = exportType === 'ITR_JSON'
+      ? [salaryIncome, businessIncome, deductions, tdsPaid]
+      : [turnover, netProfit, closingInventoryValue, sec43bDisallowed, c44Total, c44Registered, c44Unregistered];
+    if (requiredInputs.some((value) => !value.trim())) {
+      toast.error('Complete all required computation inputs before preparing the draft.');
+      return;
+    }
+    if (numericInputs.some((value) => !Number.isFinite(Number(value)) || Number(value) < 0)) {
+      toast.error('Enter valid, non-negative amounts for the selected draft.');
+      return;
+    }
+
     setGenerating(true);
     try {
       const dataPayload: Record<string, unknown> =
@@ -218,7 +237,9 @@ export default function IncomeTaxPracticeDeskPage() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Card className="border-l-4 border-l-purple-500">
             <CardContent className="p-4">
-              <p className="text-xs font-semibold uppercase text-slate-500">ITR Portfolio (FY {financialYear})</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">
+                ITR Portfolio{financialYear ? ` (FY ${financialYear})` : ''}
+              </p>
               <p className="text-2xl font-bold text-slate-900 mt-1">{clients.length} Taxpayers</p>
               <p className="text-[11px] text-slate-500 mt-1">
                 {taxTasks.length} direct tax workflow task(s) tracked
@@ -303,6 +324,7 @@ export default function IncomeTaxPracticeDeskPage() {
                   type="text"
                   value={financialYear}
                   onChange={(e) => setFinancialYear(e.target.value)}
+                  placeholder="e.g. 2026-27"
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono"
                 />
               </div>
@@ -322,7 +344,8 @@ export default function IncomeTaxPracticeDeskPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">ITR Form</label>
-                  <select value={itrForm} onChange={(e) => setItrForm(e.target.value as any)} className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white">
+                  <select value={itrForm} onChange={(e) => setItrForm(e.target.value as '' | 'ITR-1' | 'ITR-3' | 'ITR-4')} className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white">
+                    <option value="">Select an ITR form</option>
                     <option value="ITR-1">ITR-1</option>
                     <option value="ITR-3">ITR-3</option>
                     <option value="ITR-4">ITR-4</option>
@@ -330,7 +353,8 @@ export default function IncomeTaxPracticeDeskPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Tax Regime</label>
-                  <select value={regime} onChange={(e) => setRegime(e.target.value as any)} className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white">
+                  <select value={regime} onChange={(e) => setRegime(e.target.value as '' | 'new' | 'old')} className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white">
+                    <option value="">Select a regime</option>
                     <option value="new">New (115BAC)</option>
                     <option value="old">Old Regime</option>
                   </select>

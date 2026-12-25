@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { api } from '@/lib/api';
+import { extractApiError } from '@/lib/api/http';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { PageLoading } from '@/components/ui/State';
+import { ErrorState, PageLoading } from '@/components/ui/State';
 import { Users, AlertTriangle, Clock, FileText, DollarSign, ArrowRight, RefreshCw, ShieldCheck, Scale } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -23,13 +24,14 @@ export default function PracticeDashboardPage() {
     setError(null);
     try {
       const [dash, prof] = await Promise.all([
-        api.getPracticeDashboard().catch(() => null),
+        api.getPracticeDashboard(),
         api.getPracticeProfile().catch(() => null),
       ]);
+      if (!dash) throw new Error('Practice dashboard data is unavailable.');
       setData(dash);
       setProfile(prof);
     } catch (err: any) {
-      setError(err?.message || 'Failed to load practice dashboard');
+      setError(extractApiError(err, 'Failed to load practice dashboard.'));
     } finally {
       setLoading(false);
     }
@@ -57,6 +59,14 @@ export default function PracticeDashboardPage() {
     return (
       <DashboardLayout>
         <PageLoading />
+      </DashboardLayout>
+    );
+  }
+
+  if (error) {
+    return (
+      <DashboardLayout>
+        <ErrorState message={error} onRetry={loadData} />
       </DashboardLayout>
     );
   }
@@ -269,7 +279,7 @@ export default function PracticeDashboardPage() {
                     </div>
                     <div>
                       <p className="text-sm font-bold text-slate-900">GST Practice Desk</p>
-                      <p className="text-xs text-slate-500">Portfolio, 8-way recon & IMS</p>
+                      <p className="text-xs text-slate-500">GST portfolio and statutory preparation</p>
                     </div>
                   </div>
                   <ArrowRight className="h-4 w-4 text-slate-400" />

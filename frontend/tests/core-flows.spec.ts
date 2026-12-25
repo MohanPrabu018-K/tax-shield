@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { gotoHydrated, fillStable } from './helpers';
 
 /**
@@ -21,6 +21,17 @@ async function register(page: any) {
   await page.getByLabel(/employment type/i).selectOption('salaried');
   await page.getByRole('button', { name: /create account/i }).click();
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 20000 });
+}
+
+async function registerViaApi(page: Page) {
+  const stamp = `${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  const apiBase = process.env.TAXSHIELD_API_URL || 'http://localhost:8000/api';
+  const response = await page.request.post(`${apiBase}/register`, {
+    data: { name: 'Workflow Test', email: `workflow${stamp}@example.com`, password: 'Pass1234!' },
+  });
+  expect(response.ok()).toBeTruthy();
+  const data = await response.json();
+  await page.addInitScript((token: string) => localStorage.setItem('token', token), data.access_token);
 }
 
 test('dashboard shows real states, quick actions navigate', async ({ page }) => {
@@ -93,4 +104,74 @@ test('public SEO files exist', async ({ request }) => {
   expect(robots.ok()).toBeTruthy();
   const sitemap = await request.get(`${base}/sitemap.xml`);
   expect(sitemap.ok()).toBeTruthy();
+});
+
+test('practice dashboard shows an error instead of zero-valued empty data when its API fails', async ({ page }) => {
+  await registerViaApi(page);
+  await page.route(/\/api\/practice\/dashboard\/?(?:\?.*)?$/, (route) =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"Unavailable"}' })
+  );
+  await gotoHydrated(page, '/practice');
+  await expect(page.getByText('Something went wrong')).toBeVisible();
+  await expect(page.getByText(/unavailable|failed to load/i)).toBeVisible();
+  await expect(page.getByText('No urgent items right now')).toHaveCount(0);
+});
+
+test('workspace content stays hidden when role context cannot be verified', async ({ page }) => {
+  await registerViaApi(page);
+  await page.route(/\/api\/rbac\/me\/?(?:\?.*)?$/, (route) =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"Unavailable"}' })
+  );
+  await gotoHydrated(page, '/practice');
+  await expect(page.locator('main').getByRole('alert')).toContainText(/Role-based navigation is unavailable/i);
+  await expect(page.getByText('No urgent items right now')).toHaveCount(0);
+});
+
+test('client role sees filtered mobile navigation and is redirected from practice pages', async ({ page }) => {
+  await registerViaApi(page);
+  await page.route('**/rbac/me', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        role: 'client',
+        role_label: 'Client',
+        plan: 'PROFESSIONAL',
+        permissions: [],
+        entitled_features: [],
+      }),
+    })
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoHydrated(page, '/documents');
+  await page.getByRole('button', { name: 'Toggle menu' }).click();
+  const nav = page.getByRole('navigation', { name: 'Mobile navigation' });
+  await expect(nav.getByRole('link', { name: 'Client Portal View' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Client Master 360°' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Global search' })).toHaveCount(0);
+
+  await gotoHydrated(page, '/practice');
+  await expect(page).toHaveURL(/\/portal$/);
+});
+
+test('tax practice desks start with blank client-specific filing values', async ({ page }) => {
+  await registerViaApi(page);
+
+  await gotoHydrated(page, '/practice/gst');
+  await expect(page.getByText(/GSTR-2B reconciliation is not available in this desk yet/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Run 8-Way Recon Engine/i })).toHaveCount(0);
+  await expect(page.locator('textarea').first()).toHaveValue('');
+  await expect(page.getByPlaceholder('e.g. 2026-27').first()).toHaveValue('');
+
+  await gotoHydrated(page, '/practice/tds');
+  const tdsAmounts = page.locator('input[type="number"]');
+  for (let i = 0; i < await tdsAmounts.count(); i += 1) {
+    await expect(tdsAmounts.nth(i)).toHaveValue('');
+  }
+
+  await gotoHydrated(page, '/practice/tax');
+  const taxAmounts = page.locator('input[type="number"]');
+  for (let i = 0; i < await taxAmounts.count(); i += 1) {
+    await expect(taxAmounts.nth(i)).toHaveValue('');
+  }
 });

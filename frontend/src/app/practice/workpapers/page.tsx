@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
-import { PageLoading } from '@/components/ui/State';
+import { ErrorState, PageLoading } from '@/components/ui/State';
 import { Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -16,30 +16,35 @@ export default function AuditWorkpapersPage() {
   const [workpapers, setWorkpapers] = useState<any[]>([]);
   const [completeness, setCompleteness] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [completenessError, setCompletenessError] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Form State
   const [title, setTitle] = useState('');
   const [section, setSection] = useState('Balance Sheet - Assets');
   const [leadSchedule, setLeadSchedule] = useState('Cash & Bank Balances');
+  const [financialYear, setFinancialYear] = useState('');
   const [procedures, setProcedures] = useState('');
   const [observations, setObservations] = useState('');
-  const [conclusion, setConclusion] = useState('Properly stated without material misstatement.');
+  const [conclusion, setConclusion] = useState('');
 
   const loadData = async () => {
     setLoading(true);
-    try {
-      const [wps, comp] = await Promise.all([
-        api.getWorkpapers().catch(() => []),
-        api.getAuditCompleteness().catch(() => null),
-      ]);
-      setWorkpapers(wps || []);
-      setCompleteness(comp);
-    } catch {
-      toast.error('Failed to load audit workpapers');
-    } finally {
-      setLoading(false);
+    setError(null);
+    const [wps, comp] = await Promise.allSettled([
+      api.getWorkpapers(),
+      api.getAuditCompleteness(),
+    ]);
+    if (wps.status === 'fulfilled') {
+      setWorkpapers(wps.value || []);
+    } else {
+      setError('Failed to load audit workpapers. Retry to check the workspace again.');
     }
+    setCompletenessError(comp.status === 'rejected');
+    setCompleteness(comp.status === 'fulfilled' ? comp.value : null);
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -48,9 +53,11 @@ export default function AuditWorkpapersPage() {
 
   const handleCreateWorkpaper = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
     try {
       await api.createWorkpaper({
         title,
+        financial_year: financialYear,
         section,
         lead_schedule: leadSchedule,
         procedures_performed: procedures,
@@ -60,11 +67,15 @@ export default function AuditWorkpapersPage() {
       toast.success('Workpaper created and indexed in audit file');
       setShowAddModal(false);
       setTitle('');
+      setFinancialYear('');
       setProcedures('');
       setObservations('');
-      loadData();
+      setConclusion('');
+      await loadData();
     } catch {
       toast.error('Failed to create workpaper');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -80,7 +91,7 @@ export default function AuditWorkpapersPage() {
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Lead schedules, independent balance confirmations, audit programmes, and partner sign-off
+              Lead schedules, procedures, and observations. Evidence attachments and workpaper review actions are not available in this desk.
             </p>
           </div>
           <Button size="sm" onClick={() => setShowAddModal(true)} className="bg-emerald-600 hover:bg-emerald-500 text-white">
@@ -104,10 +115,16 @@ export default function AuditWorkpapersPage() {
             <div className="flex items-center gap-4">
               <div className="text-right">
                 <span className="text-3xl font-extrabold text-emerald-400">
-                  {completeness?.completeness_pct ?? 100}%
+                  {completeness ? `${completeness.completeness_pct}%` : '—'}
                 </span>
                 <p className="text-[10px] text-slate-400">
-                  {completeness?.is_ready_for_udin ? '✅ Ready for UDIN Generation' : 'In Progress'}
+                  {completenessError
+                    ? 'Completeness data unavailable'
+                    : completeness?.is_ready_for_udin
+                      ? 'Ready for UDIN Generation'
+                      : completeness
+                        ? 'In Progress'
+                        : 'No completeness data'}
                 </p>
               </div>
             </div>
@@ -124,6 +141,8 @@ export default function AuditWorkpapersPage() {
           <CardContent className="p-0">
             {loading ? (
               <div className="p-8"><PageLoading /></div>
+            ) : error ? (
+              <ErrorState message={error} onRetry={loadData} />
             ) : workpapers.length === 0 ? (
               <div className="p-12 text-center text-xs text-slate-500">
                 No workpapers created yet. Click &quot;New Workpaper&quot; to initialize audit schedules.
@@ -141,18 +160,13 @@ export default function AuditWorkpapersPage() {
                         <Badge variant="medium">{w.sign_off_status}</Badge>
                       </div>
                       <p className="text-xs text-slate-600">
-                        Section: <strong className="text-slate-800">{w.section}</strong> • Lead: {w.lead_schedule}
+                        FY {w.financial_year || '—'} • Section: <strong className="text-slate-800">{w.section}</strong> • Lead: {w.lead_schedule}
                       </p>
                       <p className="text-[11px] text-slate-500 italic">
                         Conclusion: &quot;{w.conclusion}&quot;
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button size="sm" variant="secondary" className="text-xs">
-                        View Evidence
-                      </Button>
-                    </div>
                   </div>
                 ))}
               </div>
@@ -168,6 +182,7 @@ export default function AuditWorkpapersPage() {
               <Input label="Audit Section" value={section} onChange={(e) => setSection(e.target.value)} required />
               <Input label="Lead Schedule" value={leadSchedule} onChange={(e) => setLeadSchedule(e.target.value)} required />
             </div>
+            <Input label="Financial Year" value={financialYear} onChange={(e) => setFinancialYear(e.target.value)} required placeholder="e.g. 2026-27" />
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Substantive Procedures Performed</label>
@@ -197,7 +212,7 @@ export default function AuditWorkpapersPage() {
               <Button type="button" variant="secondary" onClick={() => setShowAddModal(false)}>
                 Cancel
               </Button>
-              <Button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
+              <Button type="submit" loading={saving} className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
                 Save Workpaper
               </Button>
             </div>

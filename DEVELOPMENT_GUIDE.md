@@ -47,6 +47,7 @@ python -m pytest tests/ -q
 - **Offline suites** (majority): mongomock-motor doubles — no services required. Covers RBAC/tenant isolation, notices, compliance, Tally round-trip, migration, comms, statutory exports, pro modules (vault/MCA/advance-tax/doc-intel/portal), personas (12), security hardening.
 - **Live suites** (`test_live_*`, `test_mfa`, `test_pilot_cohort`, persona journeys): require the backend on `http://127.0.0.1:8000` with a reachable MongoDB. For admin-journey tests, provision the server explicitly, e.g. `ADMIN_EMAILS=ca.admin@example.com` (this is configuration, not a shipped default). `backend/scripts/live_test_server.py` is the historical launcher for this mode.
 - Tests must never contact real clients, send real messages (mock providers), or touch production data — synthetic users only.
+- For any live suite, point the backend at a dedicated test database (set `MONGODB_DB_NAME` to a test-only name before starting it); never rely on a developer or production database default.
 
 ## Frontend testing
 
@@ -58,6 +59,8 @@ npx playwright test                  # tests/*.spec.ts — desktop + mobile proj
 python ../scripts/e2e_pro_personas.py  # Python live browser E2E — needs backend :8000 + built frontend :3000
 python ../scripts/audit_blackbox.py    # black-box auth/tenant probes — needs backend on AUDIT_API (default :8001) + isolated DB
 ```
+
+The browser suite covers role-filtered client navigation, dashboard API error handling, and blank-by-default GST/TDS/Income Tax draft inputs in addition to the existing core flows.
 
 ## Code conventions
 
@@ -115,3 +118,5 @@ Validation after cleanup (same commit): **212 pytest passed**, Python Playwright
 **Lean hardening pass (follow-up commit):** FastAPI 0.128/Starlette 0.49.1 pins; python-jose+ecdsa removed via PyJWT migration (HS256-only); `PyObjectId` JSON-schema hook fixed so OpenAPI generation works on Pydantic 2.14 (regression-tested); in-process rate limiting added for MFA verification, vault reveal and statutory generation. Validation: **215 pytest passed**, Python E2E 23/23, black-box 28/28, `tsc` + production build PASS. Node Playwright dev-mode specs remain flaky/pre-existing (timeouts on dev-server compile; production-build E2E green).
 
 **Product experience pass:** practice dashboard now renders real API data only (no fabricated KPI/urgent-item fallbacks; honest empty states); sidebar shows the signed-in user's real RBAC role/plan and filters desks by permission/entitlement (client role sees only its portal surface); mobile menu mirrors the practice navigation groups; invented display names in list fallbacks replaced with honest "Unassigned/—" and setup/client forms no longer prefill a sample firm. Pitch walkthrough (owner dashboard/clients/notices, client portal, mobile menu) verified via Playwright against `scripts/seed_pitch_demo.py` data: 12/12 checks. Validation: 215 pytest, Python E2E 23/23, `tsc` + build PASS.
+
+**Current product-experience recheck:** full Playwright run against the production build: **56/62 passed** on desktop/mobile. The dashboard invoice quick-action test failed only in the full parallel run and passed in isolation; four client-portal assertions register users without linking them to a client workspace (the app correctly shows its no-workspace state); one mobile contractor persona timed out with the assistant response visible. Keep these failures/assertions tracked; do not weaken them or report the full browser suite as green. The separate linked-client Python portal E2E passed 23/23.

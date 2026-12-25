@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
-import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
 import { Scenario, RiskLevel } from '@/types';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
@@ -14,15 +13,14 @@ import { Modal } from '@/components/ui/Modal';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import { ScenarioComparisonChart } from '@/components/charts/ScenarioComparisonChart';
 import { formatCurrency, getRiskColor, getRiskLabel } from '@/lib/utils';
-import { Plus, GitCompare, Trash2, Edit } from 'lucide-react';
+import { Plus, GitCompare } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function ScenariosPage() {
-  const { user } = useAuth();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [showModal, setShowModal] = useState(false);
-  const [editingScenario, setEditingScenario] = useState<Scenario | null>(null);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
 
@@ -55,6 +53,7 @@ export default function ScenariosPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
     try {
       const data = {
         name: formData.name,
@@ -68,19 +67,15 @@ export default function ScenariosPage() {
         is_current: formData.is_current,
       };
 
-      if (editingScenario) {
-        await api.createScenario(data);
-        toast.success('Scenario updated');
-      } else {
-        await api.createScenario(data);
-        toast.success('Scenario created');
-      }
+      await api.createScenario(data);
+      toast.success('Scenario created');
       setShowModal(false);
-      setEditingScenario(null);
       resetForm();
-      fetchScenarios();
-    } catch (error) {
-      toast.error('Failed to save scenario');
+      await fetchScenarios();
+    } catch {
+      toast.error('Failed to create scenario. Check the assumptions JSON and try again.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -114,29 +109,6 @@ export default function ScenariosPage() {
     });
   };
 
-  const handleEdit = (scenario: Scenario) => {
-    setEditingScenario(scenario);
-    setFormData({
-      name: scenario.name,
-      description: scenario.description || '',
-      estimated_income: scenario.estimated_income.toString(),
-      estimated_deductions: scenario.estimated_deductions.toString(),
-      estimated_liability: scenario.estimated_liability.toString(),
-      risk_level: scenario.risk_level,
-      required_documents: scenario.required_documents.join(', '),
-      assumptions: JSON.stringify(scenario.assumptions, null, 2),
-      is_current: scenario.is_current,
-    });
-    setShowModal(true);
-  };
-
-  const handleDelete = async (id: string) => {
-    if (confirm('Delete this scenario?')) {
-      // Note: DELETE endpoint not implemented in backend yet
-      toast.error('Delete not implemented yet');
-    }
-  };
-
   const toggleCompareSelect = (id: string) => {
     setSelectedForCompare((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
@@ -157,7 +129,7 @@ export default function ScenariosPage() {
               <GitCompare className="h-4 w-4 mr-2" />
               Compare ({selectedForCompare.length})
             </Button>
-            <Button onClick={() => { setEditingScenario(null); resetForm(); setShowModal(true); }}>
+            <Button onClick={() => { resetForm(); setShowModal(true); }}>
               <Plus className="h-4 w-4 mr-2" />
               New Scenario
             </Button>
@@ -203,7 +175,7 @@ export default function ScenariosPage() {
             ) : otherScenarios.length === 0 ? (
               <div className="p-8 text-center">
                 <p className="text-gray-500">No alternative scenarios created yet</p>
-                <Button variant="secondary" className="mt-4" onClick={() => { setEditingScenario(null); resetForm(); setShowModal(true); }}>
+                <Button variant="secondary" className="mt-4" onClick={() => { resetForm(); setShowModal(true); }}>
                   Create your first scenario
                 </Button>
               </div>
@@ -219,7 +191,6 @@ export default function ScenariosPage() {
                         <TableHead>Est. Deductions</TableHead>
                         <TableHead>Est. Liability</TableHead>
                         <TableHead>Risk</TableHead>
-                        <TableHead>Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -244,16 +215,6 @@ export default function ScenariosPage() {
                               {getRiskLabel(scenario.risk_level)}
                             </Badge>
                           </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-1">
-                              <Button variant="ghost" size="sm" onClick={() => handleEdit(scenario)}>
-                                <Edit className="h-4 w-4" />
-                              </Button>
-                              <Button variant="ghost" size="sm" onClick={() => handleDelete(scenario.id)}>
-                                <Trash2 className="h-4 w-4 text-red-500" />
-                              </Button>
-                            </div>
-                          </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -272,8 +233,8 @@ export default function ScenariosPage() {
 
         <Modal
           isOpen={showModal}
-          onClose={() => { setShowModal(false); setEditingScenario(null); resetForm(); }}
-          title={editingScenario ? 'Edit Scenario' : 'Create Scenario'}
+          onClose={() => { setShowModal(false); resetForm(); }}
+          title="Create Scenario"
           size="lg"
         >
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -363,11 +324,11 @@ export default function ScenariosPage() {
               <span className="text-sm text-gray-700">Set as current scenario</span>
             </label>
             <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
-              <Button type="button" variant="secondary" onClick={() => { setShowModal(false); setEditingScenario(null); resetForm(); }}>
+              <Button type="button" variant="secondary" onClick={() => { setShowModal(false); resetForm(); }}>
                 Cancel
               </Button>
-              <Button type="submit">
-                {editingScenario ? 'Update' : 'Create'} Scenario
+              <Button type="submit" loading={saving}>
+                Create Scenario
               </Button>
             </div>
           </form>

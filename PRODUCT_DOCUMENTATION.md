@@ -28,11 +28,11 @@ Feature gating is enforced on the backend (`require_plan_feature`) — never fro
 
 ### Practice management
 - Practice dashboard/setup/team workload, client master 360°, engagements, CRM/leads — **Implemented**
-- Tasks (12-stage), review queue, maker–checker approval, audit workpapers, UDIN — **Implemented**
+- Tasks (12-stage), review queue, maker–checker approval, UDIN — **Implemented**; workpapers support create/list, but evidence attachments and desk-level review actions are **Partially implemented**
 - Bulk client onboarding/migration (CSV/XLSX, templates, mapping, PAN/GSTIN/TAN validation, duplicate-safe) — **Implemented**
 
 ### Compliance desks
-- GST desk (incl. 8-way reconciliation), TDS desk, Income Tax desk — **Implemented**
+- GST, TDS, and Income Tax desks — **Partially implemented** for source-driven workflows. Statutory drafts use practitioner-entered data; the GST UI does not import/link GSTR-2B records or persist reconciliation runs.
 - Compliance Calendar from versioned rules registry (GST/TDS/ITR/Advance Tax/ROC/Tax Audit) with provenance — **Implemented**
 - Notice & Litigation Tracker (all notice types, draft→approval→manual submission record, hearings, dashboard) — **Implemented**
 
@@ -81,7 +81,7 @@ This creates a coherent synthetic workspace: firm-owner account, three clients (
 | Firm owner | `demo.owner@taxshield.demo` | `DemoPitch2026!` | Firm Owner (real RBAC context in sidebar) |
 | Client user | `demo.client@apex.demo` | `DemoClient2026!` | Client (sees only Apex Precision workspace) |
 
-The practice dashboard and Attention Center render **real API data only** — empty workspaces show zeros and honest empty states; no fabricated KPIs or sample clients are presented as data. Sidebar navigation is filtered by the signed-in user's real RBAC permissions and plan entitlements (`/api/rbac/me`); client-role users see only their portal surface.
+The practice dashboard and Attention Center render **real API data only** — empty workspaces show zeros and honest empty states; dashboard API failures render an error state rather than zero-valued data. Draft forms start blank instead of attaching canned values to a selected client. Sidebar, mobile navigation, and protected page content use the signed-in user's RBAC permissions and plan entitlements (`/api/rbac/me`); client-role users see only their portal surface.
 
 ## Known limitations (unresolved, preserved honestly)
 
@@ -90,3 +90,5 @@ The practice dashboard and Attention Center render **real API data only** — em
 3. Document Intelligence has no OCR; scanned documents error explicitly.
 4. Branch administration UI deferred.
 5. Role-desk pages share the underlying practice APIs; role-specific dashboard composition is incremental.
+6. GST's 8-way reconciliation API is a calculator over supplied input only; the GST desk has no source-record import/linking workflow or persisted reconciliation history. The desk intentionally does not present synthetic reconciliation outputs.
+7. Workpaper evidence upload/linking and review actions are not available in the workpaper desk. Scenario comparison supports create and compare; update/delete endpoints are not implemented.

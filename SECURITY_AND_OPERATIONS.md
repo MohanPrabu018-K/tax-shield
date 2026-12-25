@@ -2,7 +2,7 @@
 
 ## Security architecture (summary)
 
-Defense in depth, all enforced **server-side**: JWT authentication → plan feature gate → RBAC permission → tenant/client ACL → domain validation → audit trail. Frontend visibility rules are cosmetic only. Denials write `ACCESS_DENIED` access-log entries. Verified by offline suites, 12-persona tests, and live black-box probes (28/28: unauthenticated, expired/wrong-key/alg-none JWTs, cross-tenant client/invoice/document/notice/vault access, default-admin registration).
+Defense in depth, all enforced **server-side**: JWT authentication → plan feature gate → RBAC permission → tenant/client ACL → domain validation → audit trail. Frontend navigation and page content also fail closed until `/api/rbac/me` verifies the role context, but this is only a UX safeguard; server-side checks are authoritative. Denials write `ACCESS_DENIED` access-log entries. Verified by offline suites, 12-persona tests, and live black-box probes (28/28: unauthenticated, expired/wrong-key/alg-none JWTs, cross-tenant client/invoice/document/notice/vault access, default-admin registration).
 
 ## Authentication & authorization
 

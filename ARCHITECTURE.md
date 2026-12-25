@@ -22,7 +22,7 @@ Deterministic engines only for every financial/tax/statutory computation (`analy
 - Next.js App Router; pages under `frontend/src/app/**` (practice desks in `app/practice/*`, client-accounting surfaces at root level, `/portal` client workspace).
 - API clients in `frontend/src/lib/api/`: one shared factory/normalizer in `http.ts` (`createApiClient`, `apiHttp`, `normalize`, `extractApiError`); per-domain modules (notices, tally, migration, compliance, comms, statutory, pro) import it. The legacy monolith client remains at `src/lib/api.ts` for core accounting pages.
 - Shared UI primitives in `src/components/ui/` (Card, Button, Input, Select, Badge, Table, Modal, PageLoading/EmptyState/ErrorState); layout in `components/layout/` (DashboardLayout, Sidebar with role-grouped navigation).
-- Role-based visibility is presentational only — **all authorization is enforced server-side**.
+- The signed-in layout loads `/api/rbac/me` once and shares that role/plan context with desktop and mobile navigation. Navigation and page content fail closed while the context is unavailable; client-role users are redirected to the portal surface. These are UX controls only — **all authorization remains enforced server-side**.
 
 ## Backend architecture
 
@@ -55,6 +55,8 @@ Integrity rules: migration never silently overwrites (409/skip); statutory expor
 | comms | `/api/practice/comms` | Templates/send/consent/logs |
 | statutory | `/api/practice/statutory` | Generate/history/download preparation drafts |
 | pro | `/api/practice/pro` | Vault, MCA, Advance Tax, Doc Intelligence, Portal 2.0 |
+
+The GST reconciliation endpoint calculates results from caller-supplied books and GSTR-2B records; it does not import or persist those records or runs. The current GST desk does not present fixture-backed results.
 
 ## Authentication
 

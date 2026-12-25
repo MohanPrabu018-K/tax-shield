@@ -29,23 +29,24 @@ export default function TDSPracticeDeskPage() {
     count: 0,
   });
   const [tdsSections, setTdsSections] = useState<Array<{ code: string; label: string; rate: number }>>([]);
+  const [sectionsUnavailable, setSectionsUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // TDS FVU preparation state
   const [selectedClientId, setSelectedClientId] = useState('');
   const [formType, setFormType] = useState<'24Q' | '26Q' | '27Q'>('26Q');
-  const [financialYear, setFinancialYear] = useState('2024-25');
-  const [quarter, setQuarter] = useState<'Q1' | 'Q2' | 'Q3' | 'Q4'>('Q2');
+  const [financialYear, setFinancialYear] = useState('');
+  const [quarter, setQuarter] = useState<'' | 'Q1' | 'Q2' | 'Q3' | 'Q4'>('');
   const [tanOverride, setTanOverride] = useState('');
-  const [bsrCode, setBsrCode] = useState('0510001');
-  const [challanDate, setChallanDate] = useState('2024-10-07');
-  const [challanSerial, setChallanSerial] = useState('00123');
-  const [challanAmount, setChallanAmount] = useState('15000');
-  const [deducteePan, setDeducteePan] = useState('ABCDE1234F');
-  const [deducteeName, setDeducteeName] = useState('Vendor Consultancy LLP');
-  const [deducteeSection, setDeducteeSection] = useState('194J');
-  const [paymentAmount, setPaymentAmount] = useState('150000');
-  const [tdsDeducted, setTdsDeducted] = useState('15000');
+  const [bsrCode, setBsrCode] = useState('');
+  const [challanDate, setChallanDate] = useState('');
+  const [challanSerial, setChallanSerial] = useState('');
+  const [challanAmount, setChallanAmount] = useState('');
+  const [deducteePan, setDeducteePan] = useState('');
+  const [deducteeName, setDeducteeName] = useState('');
+  const [deducteeSection, setDeducteeSection] = useState('');
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [tdsDeducted, setTdsDeducted] = useState('');
 
   const [generating, setGenerating] = useState(false);
   const [latestExport, setLatestExport] = useState<StatutoryExportRecord | null>(null);
@@ -86,6 +87,10 @@ export default function TDSPracticeDeskPage() {
       }
       if (sectionsRes.status === 'fulfilled' && sectionsRes.value?.sections) {
         setTdsSections(sectionsRes.value.sections);
+        setSectionsUnavailable(sectionsRes.value.sections.length === 0);
+      } else {
+        setTdsSections([]);
+        setSectionsUnavailable(true);
       }
       if (histRes.status === 'fulfilled') {
         setHistory(histRes.value?.items || []);
@@ -102,12 +107,40 @@ export default function TDSPracticeDeskPage() {
   const handleClientChange = (cid: string) => {
     setSelectedClientId(cid);
     const found = clients.find((c) => (c.id || c._id) === cid);
-    if (found?.tan) {
-      setTanOverride(found.tan);
-    }
+    setTanOverride(found?.tan || '');
   };
 
   const handleGenerateFvu = async () => {
+    if (!selectedClientId) {
+      toast.error('Select a TDS-registered client before preparing an export.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}$/.test(financialYear) || !quarter || !tanOverride.trim()) {
+      toast.error('Enter a valid financial year, quarter, and deductor TAN.');
+      return;
+    }
+    if (
+      !bsrCode.trim() || !challanDate || !challanSerial.trim() ||
+      !deducteePan.trim() || !deducteeName.trim() || !deducteeSection
+    ) {
+      toast.error('Complete the challan and deductee details before preparing the batch.');
+      return;
+    }
+    if (!/^\d{7}$/.test(bsrCode.trim())) {
+      toast.error('The challan BSR code must contain 7 digits.');
+      return;
+    }
+    const amounts = [challanAmount, paymentAmount, tdsDeducted].map(Number);
+    if ([challanAmount, paymentAmount, tdsDeducted].some((value) => !value.trim()) ||
+      amounts.some((value) => !Number.isFinite(value) || value < 0)) {
+      toast.error('Enter valid, non-negative challan and payment amounts.');
+      return;
+    }
+    if (sectionsUnavailable || !tdsSections.some((section) => section.code === deducteeSection)) {
+      toast.error('The TDS section registry is unavailable. Refresh the desk and try again.');
+      return;
+    }
+
     setGenerating(true);
     try {
       const res = await statutoryApi.generate({
@@ -259,6 +292,11 @@ export default function TDSPracticeDeskPage() {
                 <strong>Boundary Notice:</strong> Generates delimited FH/BH/CD/DD preparation batches for NSDL/TRACES FVU validation. TaxShield does not perform direct TRACES/TIN submission.
               </span>
             </div>
+            {sectionsUnavailable && (
+              <p className="text-xs text-rose-700" role="alert">
+                TDS sections could not be loaded. Refresh the desk before preparing a batch.
+              </p>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
               <div>
@@ -268,7 +306,7 @@ export default function TDSPracticeDeskPage() {
                   onChange={(e) => handleClientChange(e.target.value)}
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
                 >
-                  <option value="">Firm / Self Workspace</option>
+                  <option value="">Select a TDS-registered client</option>
                   {clients.map((c) => (
                     <option key={c.id || c._id} value={c.id || c._id}>
                       {c.name} {c.tan ? `(${c.tan})` : ''}
@@ -294,6 +332,7 @@ export default function TDSPracticeDeskPage() {
                   type="text"
                   value={financialYear}
                   onChange={(e) => setFinancialYear(e.target.value)}
+                  placeholder="e.g. 2026-27"
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono"
                 />
               </div>
@@ -301,9 +340,10 @@ export default function TDSPracticeDeskPage() {
                 <label className="block font-semibold text-slate-700 mb-1">Quarter</label>
                 <select
                   value={quarter}
-                  onChange={(e) => setQuarter(e.target.value as 'Q1' | 'Q2' | 'Q3' | 'Q4')}
+                  onChange={(e) => setQuarter(e.target.value as '' | 'Q1' | 'Q2' | 'Q3' | 'Q4')}
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white"
                 >
+                  <option value="">Select a quarter</option>
                   <option value="Q1">Q1 (Apr–Jun)</option>
                   <option value="Q2">Q2 (Jul–Sep)</option>
                   <option value="Q3">Q3 (Oct–Dec)</option>
@@ -329,7 +369,7 @@ export default function TDSPracticeDeskPage() {
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Challan Date (YYYY-MM-DD)</label>
-                <input type="text" value={challanDate} onChange={(e) => setChallanDate(e.target.value)} className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+                <input type="date" value={challanDate} onChange={(e) => setChallanDate(e.target.value)} className="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Challan Serial</label>
@@ -352,8 +392,9 @@ export default function TDSPracticeDeskPage() {
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Section</label>
-                <select value={deducteeSection} onChange={(e) => setDeducteeSection(e.target.value)} className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white font-mono">
-                  {(tdsSections.length > 0 ? tdsSections : [{ code: '194J', label: 'Professional fees', rate: 10 }, { code: '194C', label: 'Contractor', rate: 1 }, { code: '192', label: 'Salary', rate: 0 }]).map((s) => (
+                <select value={deducteeSection} onChange={(e) => setDeducteeSection(e.target.value)} disabled={tdsSections.length === 0} className="w-full border border-slate-300 rounded px-2.5 py-1.5 bg-white font-mono">
+                  <option value="">Select a section</option>
+                  {tdsSections.map((s) => (
                     <option key={s.code} value={s.code}>
                       {s.code} — {s.label} ({s.rate}%)
                     </option>
