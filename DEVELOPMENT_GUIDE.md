@@ -62,6 +62,35 @@ python ../scripts/audit_blackbox.py    # black-box auth/tenant probes — needs 
 
 The browser suite covers role-filtered client navigation, dashboard API error handling, and blank-by-default GST/TDS/Income Tax draft inputs in addition to the existing core flows.
 
+## Validation appendix
+
+Run validation against a dedicated MongoDB database; never point these commands at production data.
+
+```powershell
+# Backend regression and focused security/workflow checks
+cd backend
+python -m pytest tests/ -q
+python -m pytest tests/test_rbac_security.py -q
+
+# Frontend static and production checks
+cd ..\frontend
+npx tsc --noEmit
+npm run build
+npm run start -- -p 3000
+
+# Node browser suite: run after the production server is healthy
+npx playwright test
+
+# Linked professional-desk browser harness
+python ..\scripts\e2e_pro_personas.py
+
+# Synthetic demonstration workflow verifier
+cd ..\backend
+python scripts/verify_demonstrations.py
+```
+
+For production-browser validation, start the backend separately with `python -m uvicorn app.main:app --port 8000`, set `MONGODB_DB_NAME` to an isolated demo/test database, wait for `/health` and `/ready`, seed synthetic data with `python scripts/seed_pitch_demo.py`, then start the already-built frontend with `npm run start -- -p 3000`. The Node suite contains the desktop/mobile auth, persona, Simulation24, GST blank-state, and linked Client Portal journeys. The Python harness validates the professional desks and portal against the same isolated stack. Use the repository's `backend/.env.example` and `frontend/.env.example` as the environment baseline; MongoDB is the only required service.
+
 ## Code conventions
 
 - **Backend:** routers stay thin (auth → plan gate → permission → ACL → domain call → audit). Domain logic lives in non-router modules; no LLM in calculations. Shared router helpers come from `app/api_helpers.py`. Keep `pyflakes` clean (`python -m pyflakes app/`).
@@ -117,7 +146,7 @@ Validation after cleanup (same commit): **212 pytest passed**, Python Playwright
 
 **Lean hardening pass (follow-up commit):** FastAPI 0.128/Starlette 0.49.1 pins; python-jose+ecdsa removed via PyJWT migration (HS256-only); `PyObjectId` JSON-schema hook fixed so OpenAPI generation works on Pydantic 2.14 (regression-tested); in-process rate limiting added for MFA verification, vault reveal and statutory generation. Validation: **215 pytest passed**, Python E2E 23/23, black-box 28/28, `tsc` + production build PASS. Node Playwright dev-mode specs remain flaky/pre-existing (timeouts on dev-server compile; production-build E2E green).
 
-**Completion pass (portal/hydration/workflows):** login + MFA forms are hydration-gated like registration (no native pre-hydration submits); login now populates AuthContext before navigating (fixes dashboard bounce for SPA logins); GST desk runs persisted source reconciliation (inline API contract retained); workpaper evidence is content-checked and download-contained to the upload store; scenario update/delete shipped. Validation: **220 pytest passed**, Python E2E 23/23, Node Playwright **62/62 on the production server** (auth/consent/core-flows, personas, simulation24 incl. linked-workspace portal journeys with real upload/message/approval actions), `tsc` + production build PASS. Run the Node suite against a production (`npm run start`) server for reliability — the dev server's cold-compile times cause false timeouts.
+**Completion pass (portal/hydration/workflows):** login + MFA forms are hydration-gated like registration (no native pre-hydration submits); login now populates AuthContext before navigating (fixes dashboard bounce for SPA logins); GST desk runs persisted source reconciliation (inline API contract retained); workpaper evidence is content-checked and download-contained to the upload store; scenario update/delete shipped. Current validation: focused RBAC/GST/workpaper/scenario suite **15/15**, Python E2E **23/23**, Node Playwright **62/62** against a production build, `tsc --noEmit` PASS, and production build PASS. The full pytest run executes **219 passed and 1 failed**; the sole failure is the fixed-port live MFA test against a pre-existing `:8000` process whose in-memory MFA limiter was already exhausted. Re-run live tests with a freshly started isolated backend. Run the Node suite against a production (`npm run start`) server for reliability — the dev server's cold-compile times cause false timeouts.
 
 **Product experience pass:** practice dashboard now renders real API data only (no fabricated KPI/urgent-item fallbacks; honest empty states); sidebar shows the signed-in user's real RBAC role/plan and filters desks by permission/entitlement (client role sees only its portal surface); mobile menu mirrors the practice navigation groups; invented display names in list fallbacks replaced with honest "Unassigned/—" and setup/client forms no longer prefill a sample firm. Pitch walkthrough (owner dashboard/clients/notices, client portal, mobile menu) verified via Playwright against `scripts/seed_pitch_demo.py` data: 12/12 checks. Validation: 215 pytest, Python E2E 23/23, `tsc` + build PASS.
 

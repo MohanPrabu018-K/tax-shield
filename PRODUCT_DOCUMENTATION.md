@@ -31,11 +31,19 @@ Feature gating is enforced on the backend (`require_plan_feature`) — never fro
 - Tasks (12-stage), review queue, maker–checker approval, UDIN — **Implemented**; audit workpapers support create/list plus evidence attachments (content-checked uploads, contained downloads), submit-for-review and independent approve/revision-request review with maker–checker enforced server-side — **Implemented**
 - Bulk client onboarding/migration (CSV/XLSX, templates, mapping, PAN/GSTIN/TAN validation, duplicate-safe) — **Implemented**
 
+#### Workpapers and evidence
+
+Workpapers accept PDF, PNG, JPEG, TXT, and CSV evidence attachments. Uploads are size/type/signature validated, stored under the configured uploads directory, and returned without exposing the server path. A preparer submits a workpaper for review; an independent reviewer can approve it or request revisions, with the decision, reviewer, notes, and timestamps retained in review history. The server rejects self-review and rechecks tenant/client access on both metadata and download routes.
+
 ### Compliance desks
 - GST desk — **Implemented** including user-imported source records (purchase register + GSTR-2B CSV/JSON with validation), persisted reconciliation runs/history, and GSTIN-mismatch reporting; sources are honestly labelled user imports (TaxShield never fetches from GSTN). The original inline-records reconciliation API remains supported for compatibility.
 - TDS and Income Tax desks — **Implemented** for practitioner-entered statutory preparation workflows.
 - Compliance Calendar from versioned rules registry (GST/TDS/ITR/Advance Tax/ROC/Tax Audit) with provenance — **Implemented**
 - Notice & Litigation Tracker (all notice types, draft→approval→manual submission record, hearings, dashboard) — **Implemented**
+
+#### GST source reconciliation
+
+The GST desk imports books and portal 2B extracts from CSV or JSON after validating the source shape and client scope. Each source is owned by its firm/client context. Reconciliation is deterministic and reports matched records, missing records, value mismatches, GSTIN mismatches, duplicates, and ITC review items. Runs are persisted and exposed through reconciliation history, while the legacy inline `books_records` / `portal_2b_records` request contract remains available for existing integrations. TaxShield does not claim GSTN connectivity or fabricate portal data.
 
 ### Accounting companion
 - Books/ledger, transactions, banking/reconciliation, AIS/Form 26AS, month-end close, financial reports (incl. Cash Flow *as a report*) — **Implemented**
@@ -51,6 +59,10 @@ Feature gating is enforced on the backend (`require_plan_feature`) — never fro
 
 ### Client Portal
 Secure document requests/uploads, live compliance status, fee-invoice visibility, delivered reports, engagement-letter in-app approvals, comments, communication history — strict per-client isolation, internal fields stripped — **Implemented**. E-signature: **Mock only / adapter-ready** (in-app approval recorded; explicitly not a legal signature).
+
+### Scenarios
+
+Users can create, update, and delete their own tax scenarios. Update/delete operations require the authenticated owner, active non-viewer permissions, and the current organization scope; cross-tenant or non-owner access returns not-found rather than revealing the record. Mutations write `SCENARIO_UPDATED` / `SCENARIO_DELETED` audit events. Scenario comparison remains a calculation over stored scenario values and does not imply a filing or tax authority result.
 
 ### Communication & billing
 - Email/WhatsApp notification architecture (templates, consent/opt-out, retries, logs) — **Implemented architecture; Mock only providers** until configured

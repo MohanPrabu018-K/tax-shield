@@ -55,6 +55,14 @@ In-app sliding-window rate limiting (single-process, matching the documented one
 
 Auth-form hydration gate: login and registration submit buttons stay disabled until React has hydrated, so a pre-hydration click can never fall back to a native form submission (which would place credentials in the URL query string). Workpaper evidence downloads are additionally contained to the uploads store at serve time, regardless of stored path values.
 
+## Professional workflow controls
+
+- **Workpaper evidence:** uploads are limited by `MAX_UPLOAD_BYTES`, checked against an allow-list of PDF/PNG/JPEG/TXT/CSV extensions and MIME types, and signature-checked for PDF/PNG/JPEG. Download resolution must remain beneath the resolved uploads root; a path stored outside that root is rejected. Evidence access also requires the workpaper tenant and client ACL.
+- **Maker-checker:** submitting a workpaper requires write permission; approval or revision request requires sign-off permission, a `SUBMITTED` state, and a reviewer different from the preparer. Decisions and review notes are retained in the workpaper review history and audit events.
+- **GST source ownership:** imported books and portal 2B files are validated before persistence and are scoped to the selected organization and client. Reconciliation history is read through the same tenant/client checks; no GSTN credentials or remote portal data are used.
+- **Scenario authorization:** create/update/delete is bound to the authenticated scenario owner, active organization, and non-viewer permission. Cross-tenant and non-owner records are not disclosed, and update/delete actions are audit logged.
+- **Audit trail:** evidence attach/access, workpaper submission/review, GST source/reconciliation actions, and scenario mutations carry request context where available. Existing limitations remain: rate limiting is in-process/single-worker, external providers are mocks until configured, and legacy accounting routes still warrant a dedicated IDOR sweep.
+
 ## Production hardening checklist
 
 - [ ] Set strong `SECRET_KEY`, `VAULT_ENCRYPTION_KEY`, `BACKUP_SEAL_SECRET` via secret manager; confirm production start-up guards pass.
