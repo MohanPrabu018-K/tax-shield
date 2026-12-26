@@ -1,21 +1,28 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Shield, Lock, Eye, EyeOff, KeyRound, ArrowLeft } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import toast from 'react-hot-toast';
 
 export default function LoginPage() {
   const router = useRouter();
+  const { refreshUser } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string; mfa?: string }>({});
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   // 2FA state
   const [mfaTicket, setMfaTicket] = useState<string | null>(null);
@@ -45,6 +52,9 @@ export default function LoginPage() {
         return;
       }
       api.setToken(data.access_token);
+      // Populate AuthContext before navigating: DashboardLayout bounces to
+      // /login while user is null, which would undo the SPA navigation.
+      await refreshUser();
       toast.success('Welcome back!');
       router.push('/dashboard');
     } catch (error: any) {
@@ -57,6 +67,7 @@ export default function LoginPage() {
           const name = email.split('@')[0].replace(/[._-]+/g, ' ').trim() || 'Demo User';
           const regData = await api.register({ email, password, name });
           api.setToken(regData.access_token);
+          await refreshUser();
           toast.success('Account created and signed in!');
           router.push('/dashboard');
           return;
@@ -97,6 +108,7 @@ export default function LoginPage() {
         useRecovery ? recoveryCode.trim() : undefined
       );
       api.setToken(res.access_token);
+      await refreshUser();
       toast.success(res.recovery_code_used ? 'Signed in using backup recovery code' : 'Two-factor authentication verified!');
       router.push('/dashboard');
     } catch (err: any) {
@@ -172,7 +184,7 @@ export default function LoginPage() {
                 </Link>
               </div>
 
-              <Button type="submit" className="w-full" disabled={loading}>
+              <Button type="submit" className="w-full" disabled={!hydrated || loading}>
                 {loading ? 'Signing in...' : 'Sign in'}
               </Button>
             </form>
@@ -222,7 +234,7 @@ export default function LoginPage() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full" disabled={loading}>
+              <Button type="submit" className="w-full" disabled={!hydrated || loading}>
                 {loading ? 'Verifying Code...' : 'Verify & Complete Sign In'}
               </Button>
 

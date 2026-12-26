@@ -498,6 +498,7 @@ def reconcile_gst_8way(books_records: list, portal_2b_records: list, tolerance: 
     missing_in_books = []
     missing_in_portal = []
     value_mismatches = []
+    gstin_mismatches = []
     duplicates = []
     itc_review_required = []
     vendor_follow_up = []
@@ -541,7 +542,7 @@ def reconcile_gst_8way(books_records: list, portal_2b_records: list, tolerance: 
             if abs(b_tax - p_tax) > tolerance:
                 value_mismatches.append({"books": b, "portal": p, "diff": round(abs(b_tax - p_tax), 2)})
             elif b.get("vendor_gstin") != p.get("vendor_gstin"):
-                value_mismatches.append({"books": b, "portal": p, "diff": 0, "reason": "GSTIN mismatch"})
+                gstin_mismatches.append({"books": b, "portal": p, "reason": "GSTIN mismatch"})
             else:
                 matched.append({"books": b, "portal": p})
 
@@ -557,11 +558,15 @@ def reconcile_gst_8way(books_records: list, portal_2b_records: list, tolerance: 
         "missing_in_books": missing_in_books,
         "missing_in_portal_data": missing_in_portal,
         "value_mismatches": value_mismatches,
+        "gstin_mismatches": gstin_mismatches,
         "duplicates": duplicates,
         "itc_review_required": itc_review_required,
         "vendor_follow_up": vendor_follow_up,
         "matched_count": len(matched),
-        "exception_count": len(missing_in_books) + len(missing_in_portal) + len(value_mismatches) + len(itc_review_required),
+        "exception_count": (
+            len(missing_in_books) + len(missing_in_portal) + len(value_mismatches)
+            + len(gstin_mismatches) + len(duplicates) + len(itc_review_required)
+        ),
     }
 
 

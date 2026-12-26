@@ -97,6 +97,8 @@ async def create_indexes(database: AsyncIOMotorDatabase | None = None):
     await database.engagements.create_index([("user_id", 1), ("client_id", 1)])
     await database.workpapers.create_index([("organization_id", 1), ("created_at", -1)])
     await database.workpapers.create_index([("user_id", 1), ("client_id", 1)])
+    await database.gst_source_records.create_index([("organization_id", 1), ("client_id", 1), ("source_type", 1), ("created_at", -1)])
+    await database.gst_reconciliation_runs.create_index([("organization_id", 1), ("client_id", 1), ("created_at", -1)])
     await database.audit_checklists.create_index([("organization_id", 1), ("created_at", -1)])
     await database.audit_checklists.create_index([("user_id", 1), ("client_id", 1)])
     await database.udin_records.create_index([("organization_id", 1), ("created_at", -1)])

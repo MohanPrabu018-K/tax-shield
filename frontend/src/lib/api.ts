@@ -228,6 +228,16 @@ class ApiClient {
     return normalize(response.data);
   }
 
+  async updateScenario(id: string, data: any) {
+    const response = await this.client.patch(`/scenarios/${id}`, data);
+    return normalize(response.data);
+  }
+
+  async deleteScenario(id: string) {
+    const response = await this.client.delete(`/scenarios/${id}`);
+    return normalize(response.data);
+  }
+
   async compareScenarios(scenarioIds: string[]) {
     const response = await this.client.post('/scenarios/compare', { scenario_ids: scenarioIds });
     return normalize(response.data);
@@ -892,6 +902,33 @@ class ApiClient {
     return normalize(response.data);
   }
 
+  async attachWorkpaperEvidence(id: string, file: File) {
+    const form = new FormData();
+    form.append('file', file);
+    const response = await this.client.post(`/practice/workpapers/${id}/evidence`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return normalize(response.data);
+  }
+
+  async downloadWorkpaperEvidence(workpaperId: string, evidenceId: string) {
+    const response = await this.client.get(
+      `/practice/workpapers/${workpaperId}/evidence/${evidenceId}`,
+      { responseType: 'blob' }
+    );
+    return response.data as Blob;
+  }
+
+  async submitWorkpaper(id: string) {
+    const response = await this.client.patch(`/practice/workpapers/${id}/submit`);
+    return normalize(response.data);
+  }
+
+  async reviewWorkpaper(id: string, decision: 'APPROVED' | 'REVISION_REQUESTED', notes: string) {
+    const response = await this.client.patch(`/practice/workpapers/${id}/review`, { decision, notes });
+    return normalize(response.data);
+  }
+
   async getAuditCompleteness(clientId?: string) {
     const response = await this.client.get('/practice/audit/completeness', { params: { client_id: clientId } });
     return normalize(response.data);
@@ -914,6 +951,27 @@ class ApiClient {
 
   async run8WayGSTRecon(data: any) {
     const response = await this.client.post('/practice/gst/reconcile-8way', data);
+    return normalize(response.data);
+  }
+
+  async listGSTSources(clientId: string) {
+    const response = await this.client.get('/practice/gst/sources', { params: { client_id: clientId } });
+    return normalize(response.data);
+  }
+
+  async importGSTSource(clientId: string, sourceType: 'books' | 'portal_2b', file: File) {
+    const form = new FormData();
+    form.append('client_id', clientId);
+    form.append('source_type', sourceType);
+    form.append('file', file);
+    const response = await this.client.post('/practice/gst/sources/import', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return normalize(response.data);
+  }
+
+  async listGSTReconciliationRuns(clientId: string) {
+    const response = await this.client.get('/practice/gst/reconciliation-runs', { params: { client_id: clientId } });
     return normalize(response.data);
   }
 

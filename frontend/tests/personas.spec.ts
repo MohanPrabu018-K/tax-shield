@@ -63,8 +63,8 @@ for (const [id, p] of Object.entries(PERSONAS)) {
     if (await ta.count()) {
       await fillStable(ta, 'How much tax do I owe?');
       await page.getByRole('button', { name: /send/i }).first().click();
-      await expect(page.locator('text=/tax|owe|estimated|analysis|preliminary/i').first())
-        .toBeVisible({ timeout: 15000 }).catch(() => undefined);
+      await expect(page.getByRole('log').getByText(/You owe .*estimated liability/i))
+        .toBeVisible({ timeout: 15000 });
     }
   });
 }

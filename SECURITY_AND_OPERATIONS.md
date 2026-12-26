@@ -53,6 +53,8 @@ Restore refuses same-DB overwrite without `--force` and fails on verification er
 
 In-app sliding-window rate limiting (single-process, matching the documented one-worker deployment): login/register per IP (`AUTH_RATE_LIMIT` / `AUTH_RATE_WINDOW_SECONDS`), MFA verification per IP (10/15 min), vault reveal per user (10/15 min), statutory generation per user (30/h), chat per user, password-change per user. Keys use the TCP peer IP only — forwarded headers are never trusted. **Production:** if you scale beyond one worker, move these counters to a shared store and add edge/WAF limiting in front of `/api/auth/*` and upload endpoints.
 
+Auth-form hydration gate: login and registration submit buttons stay disabled until React has hydrated, so a pre-hydration click can never fall back to a native form submission (which would place credentials in the URL query string). Workpaper evidence downloads are additionally contained to the uploads store at serve time, regardless of stored path values.
+
 ## Production hardening checklist
 
 - [ ] Set strong `SECRET_KEY`, `VAULT_ENCRYPTION_KEY`, `BACKUP_SEAL_SECRET` via secret manager; confirm production start-up guards pass.

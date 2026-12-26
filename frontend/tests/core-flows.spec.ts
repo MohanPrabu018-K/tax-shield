@@ -158,8 +158,13 @@ test('tax practice desks start with blank client-specific filing values', async 
   await registerViaApi(page);
 
   await gotoHydrated(page, '/practice/gst');
-  await expect(page.getByText(/GSTR-2B reconciliation is not available in this desk yet/i)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Run 8-Way Recon Engine/i })).toHaveCount(0);
+  // GST desk now offers user-imported source reconciliation; with no sources
+  // imported for this fresh account the run action stays disabled and every
+  // client-specific filing field starts blank (no prefilled values).
+  await expect(page.getByText(/GST Source Reconciliation/i)).toBeVisible();
+  // Fresh account has no GST-registered client, so the source grid (and its
+  // run button) is not rendered until a client and imported sources exist.
+  await expect(page.getByRole('button', { name: /Reconcile sources/i })).toHaveCount(0);
   await expect(page.locator('textarea').first()).toHaveValue('');
   await expect(page.getByPlaceholder('e.g. 2026-27').first()).toHaveValue('');
 

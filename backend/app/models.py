@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 from typing import Optional, List
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from bson import ObjectId
 
 
@@ -366,6 +366,20 @@ class ScenarioBase(BaseModel):
 
 class ScenarioCreate(ScenarioBase):
     pass
+
+
+class ScenarioUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = None
+    assumptions: Optional[dict] = None
+    estimated_income: Optional[float] = Field(default=None, ge=0)
+    estimated_deductions: Optional[float] = Field(default=None, ge=0)
+    estimated_liability: Optional[float] = Field(default=None, ge=0)
+    risk_level: Optional[RiskLevel] = None
+    required_documents: Optional[List[str]] = None
+    is_current: Optional[bool] = None
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class Scenario(ScenarioBase):

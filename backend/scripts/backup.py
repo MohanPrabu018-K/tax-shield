@@ -33,6 +33,7 @@ COLLECTIONS = [
     "practice_profiles", "leads", "engagements", "workpapers",
     "audit_checklists", "udin_records", "practice_invoices",
     "practice_receipts", "support_tickets", "incidents", "pilot_firms",
+    "gst_source_records", "gst_reconciliation_runs",
     "user_feedback", "month_closes", "billing_invoices", "api_keys",
     "webhooks",
     # Phase 2-10 Professional modules

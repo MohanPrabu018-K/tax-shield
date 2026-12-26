@@ -13,13 +13,15 @@ import { Modal } from '@/components/ui/Modal';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/Table';
 import { ScenarioComparisonChart } from '@/components/charts/ScenarioComparisonChart';
 import { formatCurrency, getRiskColor, getRiskLabel } from '@/lib/utils';
-import { Plus, GitCompare } from 'lucide-react';
+import { Plus, GitCompare, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function ScenariosPage() {
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editingScenario, setEditingScenario] = useState<Scenario | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [showCompareModal, setShowCompareModal] = useState(false);
   const [selectedForCompare, setSelectedForCompare] = useState<string[]>([]);
@@ -67,8 +69,13 @@ export default function ScenariosPage() {
         is_current: formData.is_current,
       };
 
-      await api.createScenario(data);
-      toast.success('Scenario created');
+      if (editingScenario) {
+        await api.updateScenario(editingScenario.id, data);
+        toast.success('Scenario updated');
+      } else {
+        await api.createScenario(data);
+        toast.success('Scenario created');
+      }
       setShowModal(false);
       resetForm();
       await fetchScenarios();
@@ -96,6 +103,7 @@ export default function ScenariosPage() {
   const [comparisonResult, setComparisonResult] = useState<any>(null);
 
   const resetForm = () => {
+    setEditingScenario(null);
     setFormData({
       name: '',
       description: '',
@@ -108,6 +116,48 @@ export default function ScenariosPage() {
       is_current: false,
     });
   };
+
+  const editScenario = (scenario: Scenario) => {
+    setEditingScenario(scenario);
+    setFormData({
+      name: scenario.name,
+      description: scenario.description || '',
+      estimated_income: String(scenario.estimated_income ?? ''),
+      estimated_deductions: String(scenario.estimated_deductions ?? ''),
+      estimated_liability: String(scenario.estimated_liability ?? ''),
+      risk_level: scenario.risk_level,
+      required_documents: (scenario.required_documents || []).join(', '),
+      assumptions: JSON.stringify(scenario.assumptions || {}, null, 2),
+      is_current: scenario.is_current,
+    });
+    setShowModal(true);
+  };
+
+  const deleteScenario = async (scenario: Scenario) => {
+    if (!window.confirm(`Delete the scenario "${scenario.name}"? This cannot be undone.`)) return;
+    setDeletingId(scenario.id);
+    try {
+      await api.deleteScenario(scenario.id);
+      setSelectedForCompare((current) => current.filter((id) => id !== scenario.id));
+      toast.success('Scenario deleted');
+      await fetchScenarios();
+    } catch {
+      toast.error('Failed to delete scenario');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const scenarioActions = (scenario: Scenario) => (
+    <div className="flex gap-2">
+      <Button size="sm" variant="secondary" onClick={() => editScenario(scenario)} aria-label={`Edit ${scenario.name}`}>
+        <Pencil className="h-4 w-4" />
+      </Button>
+      <Button size="sm" variant="danger" loading={deletingId === scenario.id} onClick={() => deleteScenario(scenario)} aria-label={`Delete ${scenario.name}`}>
+        <Trash2 className="h-4 w-4" />
+      </Button>
+    </div>
+  );
 
   const toggleCompareSelect = (id: string) => {
     setSelectedForCompare((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -143,6 +193,7 @@ export default function ScenariosPage() {
                 Current Scenario
                 <Badge variant="success">Active</Badge>
               </CardTitle>
+              {scenarioActions(currentScenario)}
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-3 gap-4">
@@ -191,6 +242,7 @@ export default function ScenariosPage() {
                         <TableHead>Est. Deductions</TableHead>
                         <TableHead>Est. Liability</TableHead>
                         <TableHead>Risk</TableHead>
+                        <TableHead>Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -215,6 +267,7 @@ export default function ScenariosPage() {
                               {getRiskLabel(scenario.risk_level)}
                             </Badge>
                           </TableCell>
+                          <TableCell>{scenarioActions(scenario)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -234,7 +287,7 @@ export default function ScenariosPage() {
         <Modal
           isOpen={showModal}
           onClose={() => { setShowModal(false); resetForm(); }}
-          title="Create Scenario"
+          title={editingScenario ? 'Edit Scenario' : 'Create Scenario'}
           size="lg"
         >
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -328,7 +381,7 @@ export default function ScenariosPage() {
                 Cancel
               </Button>
               <Button type="submit" loading={saving}>
-                Create Scenario
+                {editingScenario ? 'Save Changes' : 'Create Scenario'}
               </Button>
             </div>
           </form>

@@ -28,11 +28,12 @@ Feature gating is enforced on the backend (`require_plan_feature`) — never fro
 
 ### Practice management
 - Practice dashboard/setup/team workload, client master 360°, engagements, CRM/leads — **Implemented**
-- Tasks (12-stage), review queue, maker–checker approval, UDIN — **Implemented**; workpapers support create/list, but evidence attachments and desk-level review actions are **Partially implemented**
+- Tasks (12-stage), review queue, maker–checker approval, UDIN — **Implemented**; audit workpapers support create/list plus evidence attachments (content-checked uploads, contained downloads), submit-for-review and independent approve/revision-request review with maker–checker enforced server-side — **Implemented**
 - Bulk client onboarding/migration (CSV/XLSX, templates, mapping, PAN/GSTIN/TAN validation, duplicate-safe) — **Implemented**
 
 ### Compliance desks
-- GST, TDS, and Income Tax desks — **Partially implemented** for source-driven workflows. Statutory drafts use practitioner-entered data; the GST UI does not import/link GSTR-2B records or persist reconciliation runs.
+- GST desk — **Implemented** including user-imported source records (purchase register + GSTR-2B CSV/JSON with validation), persisted reconciliation runs/history, and GSTIN-mismatch reporting; sources are honestly labelled user imports (TaxShield never fetches from GSTN). The original inline-records reconciliation API remains supported for compatibility.
+- TDS and Income Tax desks — **Implemented** for practitioner-entered statutory preparation workflows.
 - Compliance Calendar from versioned rules registry (GST/TDS/ITR/Advance Tax/ROC/Tax Audit) with provenance — **Implemented**
 - Notice & Litigation Tracker (all notice types, draft→approval→manual submission record, hearings, dashboard) — **Implemented**
 
@@ -90,5 +91,5 @@ The practice dashboard and Attention Center render **real API data only** — em
 3. Document Intelligence has no OCR; scanned documents error explicitly.
 4. Branch administration UI deferred.
 5. Role-desk pages share the underlying practice APIs; role-specific dashboard composition is incremental.
-6. GST's 8-way reconciliation API is a calculator over supplied input only; the GST desk has no source-record import/linking workflow or persisted reconciliation history. The desk intentionally does not present synthetic reconciliation outputs.
-7. Workpaper evidence upload/linking and review actions are not available in the workpaper desk. Scenario comparison supports create and compare; update/delete endpoints are not implemented.
+6. GST reconciliation operates only on user-imported records (books + GSTR-2B extracts); there is no GSTN connectivity and no synthetic reconciliation output is ever presented.
+7. Scenario update/delete and workpaper evidence/review are implemented (see feature inventory); scenario *comparison* remains computed from stored scenario values only.

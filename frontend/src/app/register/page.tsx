@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Shield, Eye, EyeOff } from 'lucide-react';
@@ -24,7 +24,12 @@ export default function RegisterPage() {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   const employmentTypes = [
     { value: 'salaried', label: 'Salaried Employee' },
@@ -188,7 +193,7 @@ export default function RegisterPage() {
               />
             </div>
 
-            <Button type="submit" className="w-full" size="lg" loading={loading}>
+            <Button type="submit" className="w-full" size="lg" loading={loading} disabled={!hydrated || loading}>
               Create Account
             </Button>
           </form>

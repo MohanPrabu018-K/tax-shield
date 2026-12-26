@@ -10,7 +10,7 @@ from app.database import get_database
 from app.models import (
     User, UserCreate, Token, Transaction, TransactionCreate,
     Investment, InvestmentCreate, Deduction, DeductionCreate,
-    Document, Obligation, Deadline, Scenario, ScenarioCreate,
+    Document, Obligation, Deadline, Scenario, ScenarioCreate, ScenarioUpdate,
     DashboardSummary, TaxReadinessScore, IncomeCategory, ExpenseCategory,
     TransactionType, VerificationStatus, RiskLevel, ObligationStatus,
     InvestmentType, TaxPayment, TaxPaymentCreate, AISRecord, AISRecordCreate,
@@ -33,6 +33,8 @@ from app.audit import log_event
 from app import feature_flags
 
 router = APIRouter()
+
+from app.api_helpers import request_id as _rid
 
 
 async def _require_non_viewer(
@@ -718,6 +720,95 @@ async def create_scenario(
     result = await database.scenarios.insert_one(scenario_dict)
     scenario_dict["_id"] = result.inserted_id
     return Scenario(**scenario_dict)
+
+
+@router.patch("/scenarios/{scenario_id}", response_model=Scenario)
+async def update_scenario(
+    scenario_id: str,
+    scenario: ScenarioUpdate,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
+    database = await get_database()
+    oid = parse_object_id(scenario_id, "scenario")
+    owner_filter = {
+        "_id": oid,
+        "user_id": current_user.id,
+        "$or": [
+            {"organization_id": ctx.organization_id},
+            {"organization_id": str(ctx.organization_id)},
+            {"organization_id": {"$exists": False}},
+        ],
+    }
+    existing = await database.scenarios.find_one(owner_filter)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Scenario not found")
+    patch = scenario.model_dump(exclude_unset=True)
+    if "name" in patch:
+        patch["name"] = patch["name"].strip()
+        if not patch["name"]:
+            raise HTTPException(status_code=422, detail="Scenario name cannot be blank")
+    if not patch:
+        raise HTTPException(status_code=422, detail="At least one scenario field is required")
+    if patch.get("is_current") is True:
+        await database.scenarios.update_many(
+            {
+                "user_id": current_user.id,
+                "is_current": True,
+                "_id": {"$ne": oid},
+                "$or": [
+                    {"organization_id": ctx.organization_id},
+                    {"organization_id": str(ctx.organization_id)},
+                    {"organization_id": {"$exists": False}},
+                ],
+            },
+            {"$set": {"is_current": False}},
+        )
+    patch["updated_at"] = datetime.utcnow()
+    await database.scenarios.update_one(owner_filter, {"$set": patch})
+    updated = await database.scenarios.find_one(owner_filter)
+    await log_event(
+        "SCENARIO_UPDATED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"scenario:{scenario_id}",
+        meta={"fields": sorted(k for k in patch if k != "updated_at")},
+        request_id=_rid(request),
+    )
+    return Scenario(**updated)
+
+
+@router.delete("/scenarios/{scenario_id}")
+async def delete_scenario(
+    scenario_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(_require_non_viewer),
+):
+    database = await get_database()
+    oid = parse_object_id(scenario_id, "scenario")
+    owner_filter = {
+        "_id": oid,
+        "user_id": current_user.id,
+        "$or": [
+            {"organization_id": ctx.organization_id},
+            {"organization_id": str(ctx.organization_id)},
+            {"organization_id": {"$exists": False}},
+        ],
+    }
+    existing = await database.scenarios.find_one(owner_filter)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Scenario not found")
+    await database.scenarios.delete_one(owner_filter)
+    await log_event(
+        "SCENARIO_DELETED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"scenario:{scenario_id}",
+        request_id=_rid(request),
+    )
+    return {"message": "Scenario deleted"}
 
 
 @router.get("/scenarios", response_model=List[Scenario])

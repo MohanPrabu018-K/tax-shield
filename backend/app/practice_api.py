@@ -4,10 +4,18 @@ Mounts under `/api/practice/*` and `/api/portal/*`.
 All endpoints enforce user authentication, tenant boundary scoping,
 audit logging, and deterministic calculations.
 """
+import csv
+import io
+import json
+import math
+import re
+import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
 
 from app.auth import get_current_active_user
 from app.database import get_database
@@ -20,7 +28,7 @@ from app.rbac import (
     record_access_log,
     require_permission,
 )
-from app.validation import parse_object_id
+from app.validation import MAX_CSV_ROWS, MAX_UPLOAD_BYTES, check_upload, parse_object_id
 from app.audit import log_event
 from app import practice as P
 
@@ -75,6 +83,13 @@ def doc(d: dict) -> dict:
     elif "id" in d and isinstance(d["id"], ObjectId):
         out["id"] = str(d["id"])
     return out
+
+
+def _workpaper_public(workpaper: dict) -> dict:
+    result = doc(workpaper)
+    for item in result.get("evidence", []):
+        item.pop("file_path", None)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -730,7 +745,7 @@ async def list_workpapers(
     q: dict = {"client_id": client_id} if client_id else {}
     full_q = _merge_filter(_tenant_query(ctx, current_user), _client_scope_filter(ctx), q or None)
     wps = await db.workpapers.find(full_q).sort("workpaper_code", 1).to_list(None)
-    return [doc(w) for w in wps]
+    return [_workpaper_public(w) for w in wps]
 
 
 @router.post("/practice/workpapers")
@@ -764,7 +779,9 @@ async def create_workpaper(
         "procedures_performed": body.get("procedures_performed", ""),
         "observations": body.get("observations", ""),
         "conclusion": body.get("conclusion", "Appropriately stated without material misstatement."),
-        "sign_off_status": body.get("sign_off_status", "PREPARED"),
+        "sign_off_status": "PREPARED",
+        "evidence": [],
+        "review_history": [],
         "open_notes_count": int(body.get("open_notes_count", 0)),
         "prepared_by": current_user.name,
         "prepared_at": datetime.now(timezone.utc),
@@ -776,6 +793,155 @@ async def create_workpaper(
     return doc(wp)
 
 
+async def _get_workpaper(db, wid: str, ctx: TenantContext, current_user: User, request: Request):
+    wp = await db.workpapers.find_one(
+        _merge_filter({"_id": parse_object_id(wid, "workpaper")}, _tenant_query(ctx, current_user))
+    )
+    if not wp:
+        raise HTTPException(status_code=404, detail="Workpaper not found")
+    if wp.get("client_id"):
+        await check_client_access(db, ctx, str(wp["client_id"]), request=request, email=current_user.email)
+    return wp
+
+
+@router.post("/practice/workpapers/{wid}/evidence")
+async def attach_workpaper_evidence(
+    wid: str,
+    request: Request,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:write")),
+):
+    db = await get_database()
+    wp = await _get_workpaper(db, wid, ctx, current_user, request)
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    check_upload(file.filename, file.content_type, len(content))
+    extension = Path(file.filename or "").suffix.lower()
+    allowed = {
+        ".pdf": {"application/pdf"},
+        ".png": {"image/png"},
+        ".jpg": {"image/jpeg"},
+        ".jpeg": {"image/jpeg"},
+        ".txt": {"text/plain"},
+        ".csv": {"text/csv", "text/plain", "application/csv"},
+    }
+    content_type = (file.content_type or "").lower()
+    if extension not in allowed or (content_type and content_type not in allowed[extension]):
+        raise HTTPException(status_code=422, detail="Evidence must be a PDF, PNG, JPEG, TXT, or CSV file with a matching content type")
+    if extension == ".pdf" and not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=422, detail="Uploaded file is not a valid PDF")
+    if extension == ".png" and not content.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=422, detail="Uploaded file is not a valid PNG")
+    if extension in {".jpg", ".jpeg"} and not content.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(status_code=422, detail="Uploaded file is not a valid JPEG")
+
+    from app import api as api_module
+
+    evidence_id = str(uuid.uuid4())
+    storage_dir = Path(api_module._UPLOAD_DIR)
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    storage_path = storage_dir / f"workpaper_{wp['_id']}_{evidence_id}{extension}"
+    storage_path.write_bytes(content)
+    evidence = {
+        "id": evidence_id,
+        "filename": Path(file.filename or "evidence").name,
+        "file_path": str(storage_path),
+        "file_size": len(content),
+        "mime_type": content_type or "application/octet-stream",
+        "uploaded_by_user_id": str(current_user.id),
+        "uploaded_by": current_user.name,
+        "uploaded_at": datetime.now(timezone.utc),
+    }
+    await db.workpapers.update_one({"_id": wp["_id"]}, {"$push": {"evidence": evidence}})
+    await log_event(
+        "WORKPAPER_EVIDENCE_ATTACHED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"workpaper:{wid}",
+        meta={"evidence_id": evidence_id, "filename": evidence["filename"], "file_size": len(content)},
+        request_id=_rid(request),
+    )
+    return {key: value for key, value in doc(evidence).items() if key != "file_path"}
+
+
+@router.get("/practice/workpapers/{wid}/evidence/{evidence_id}")
+async def download_workpaper_evidence(
+    wid: str,
+    evidence_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:read")),
+):
+    db = await get_database()
+    wp = await _get_workpaper(db, wid, ctx, current_user, request)
+    evidence = next((item for item in wp.get("evidence", []) if item.get("id") == evidence_id), None)
+    if not evidence:
+        raise HTTPException(status_code=404, detail="Workpaper evidence not found")
+    candidate = Path(evidence.get("file_path") or "")
+    # Containment: never serve outside the uploads store, whatever is in the DB.
+    from app import api as _api_module
+
+    upload_root = Path(_api_module._UPLOAD_DIR).resolve()
+    try:
+        resolved = candidate.resolve()
+        resolved.relative_to(upload_root)
+    except (ValueError, RuntimeError):
+        raise HTTPException(status_code=404, detail="Workpaper evidence file not found")
+    candidate = resolved
+    if not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Workpaper evidence file not found")
+    await log_event(
+        "WORKPAPER_EVIDENCE_ACCESSED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"workpaper:{wid}",
+        meta={"evidence_id": evidence_id},
+        request_id=_rid(request),
+    )
+    return FileResponse(
+        str(candidate),
+        filename=evidence.get("filename") or "evidence",
+        media_type=evidence.get("mime_type") or "application/octet-stream",
+    )
+
+
+@router.patch("/practice/workpapers/{wid}/submit")
+async def submit_workpaper_for_review(
+    wid: str,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:write")),
+):
+    db = await get_database()
+    wp = await _get_workpaper(db, wid, ctx, current_user, request)
+    if wp.get("sign_off_status") not in ("PREPARED", "REVISION_REQUESTED"):
+        raise HTTPException(status_code=409, detail="Only prepared or revision-requested workpapers can be submitted")
+    now = datetime.now(timezone.utc)
+    transition = {
+        "action": "SUBMITTED",
+        "user_id": str(current_user.id),
+        "user_name": current_user.name,
+        "at": now,
+        "notes": "",
+    }
+    update_result = await db.workpapers.update_one(
+        {"_id": wp["_id"], "sign_off_status": {"$in": ["PREPARED", "REVISION_REQUESTED"]}},
+        {"$set": {"sign_off_status": "SUBMITTED", "submitted_by_user_id": str(current_user.id), "submitted_at": now},
+         "$push": {"review_history": transition}},
+    )
+    if update_result.modified_count != 1:
+        raise HTTPException(status_code=409, detail="Workpaper status changed; reload and try again")
+    await log_event(
+        "WORKPAPER_SUBMITTED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"workpaper:{wid}",
+        meta={"preparer_user_id": str(wp.get("preparer_user_id") or "")},
+        request_id=_rid(request),
+    )
+    return {"message": "Workpaper submitted for review", "sign_off_status": "SUBMITTED"}
+
+
 @router.patch("/practice/workpapers/{wid}/signoff")
 async def signoff_workpaper(
     wid: str,
@@ -785,28 +951,34 @@ async def signoff_workpaper(
     ctx: TenantContext = Depends(require_permission("workpapers:signoff")),
 ):
     db = await get_database()
-    wp = await db.workpapers.find_one(
-        _merge_filter({"_id": parse_object_id(wid, "workpaper")}, _tenant_query(ctx, current_user))
-    )
-    if not wp:
-        raise HTTPException(status_code=404, detail="Workpaper not found")
-    if wp.get("client_id"):
-        await check_client_access(db, ctx, str(wp["client_id"]), request=request, email=current_user.email)
-
+    wp = await _get_workpaper(db, wid, ctx, current_user, request)
     enforce_maker_checker(current_user.id, wp.get("preparer_user_id"), label="workpaper")
+    if wp.get("sign_off_status") != "SUBMITTED":
+        raise HTTPException(status_code=409, detail="Workpaper must be submitted before review")
+    note = str(body.get("notes") or "").strip()
     now = datetime.now(timezone.utc)
-    await db.workpapers.update_one(
-        {"_id": wp["_id"]},
+    update_result = await db.workpapers.update_one(
+        {"_id": wp["_id"], "sign_off_status": "SUBMITTED"},
         {
             "$set": {
                 "sign_off_status": "APPROVED",
                 "reviewed_by": current_user.name,
                 "reviewed_by_user_id": str(current_user.id),
                 "reviewed_at": now,
-                "review_notes": body.get("notes", ""),
+                "review_notes": note,
             }
+            ,
+            "$push": {"review_history": {
+                "action": "APPROVED",
+                "user_id": str(current_user.id),
+                "user_name": current_user.name,
+                "at": now,
+                "notes": note,
+            }},
         },
     )
+    if update_result.modified_count != 1:
+        raise HTTPException(status_code=409, detail="Workpaper status changed; reload and try again")
     await log_event(
         "REVIEW_APPROVED",
         user_id=current_user.id,
@@ -816,6 +988,58 @@ async def signoff_workpaper(
         request_id=_rid(request),
     )
     return {"message": "Workpaper signed off", "sign_off_status": "APPROVED"}
+
+
+@router.patch("/practice/workpapers/{wid}/review")
+async def review_workpaper(
+    wid: str,
+    body: dict,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("workpapers:signoff")),
+):
+    decision = str(body.get("decision") or "").strip().upper()
+    note = str(body.get("notes") or "").strip()
+    if decision not in {"APPROVED", "REVISION_REQUESTED"}:
+        raise HTTPException(status_code=422, detail="decision must be APPROVED or REVISION_REQUESTED")
+    if decision == "REVISION_REQUESTED" and not note:
+        raise HTTPException(status_code=422, detail="A review comment is required when requesting revisions")
+    db = await get_database()
+    wp = await _get_workpaper(db, wid, ctx, current_user, request)
+    enforce_maker_checker(current_user.id, wp.get("preparer_user_id"), label="workpaper")
+    if wp.get("sign_off_status") != "SUBMITTED":
+        raise HTTPException(status_code=409, detail="Only submitted workpapers can be reviewed")
+    now = datetime.now(timezone.utc)
+    update_result = await db.workpapers.update_one(
+        {"_id": wp["_id"], "sign_off_status": "SUBMITTED"},
+        {
+            "$set": {
+                "sign_off_status": decision,
+                "reviewed_by": current_user.name,
+                "reviewed_by_user_id": str(current_user.id),
+                "reviewed_at": now,
+                "review_notes": note,
+            },
+            "$push": {"review_history": {
+                "action": decision,
+                "user_id": str(current_user.id),
+                "user_name": current_user.name,
+                "at": now,
+                "notes": note,
+            }},
+        },
+    )
+    if update_result.modified_count != 1:
+        raise HTTPException(status_code=409, detail="Workpaper status changed; reload and try again")
+    await log_event(
+        "REVIEW_APPROVED" if decision == "APPROVED" else "REVIEW_REVISION_REQUESTED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"workpaper:{wid}",
+        meta={"preparer_user_id": str(wp.get("preparer_user_id") or ""), "notes": note},
+        request_id=_rid(request),
+    )
+    return {"message": "Workpaper review recorded", "sign_off_status": decision}
 
 
 @router.get("/practice/audit/completeness")
@@ -935,15 +1159,278 @@ async def get_gst_portfolio(
 @router.post("/practice/gst/reconcile-8way")
 async def run_gst_reconciliation(
     body: dict,
+    request: Request,
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(require_permission("gst:desk")),
 ):
-    books = body.get("books_records") or body.get("books") or []
-    portal_2b = body.get("portal_2b_records") or body.get("portal_2b") or []
-    tolerance = float(body.get("tolerance", 1.0))
+    client_id = str(body.get("client_id") or "").strip()
 
-    results = P.reconcile_gst_8way(books, portal_2b, tolerance=tolerance)
-    return results
+    try:
+        tolerance = float(body.get("tolerance", 1.0))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="tolerance must be a non-negative number")
+    if not math.isfinite(tolerance) or tolerance < 0:
+        raise HTTPException(status_code=422, detail="tolerance must be a non-negative number")
+
+    # Backward-compatible inline mode (pre-source-import contract): callers
+    # may still post books_records/portal_2b_records directly. Records are
+    # validated with the same rules as imports; nothing is persisted.
+    inline_books = body.get("books_records") or body.get("books")
+    inline_portal = body.get("portal_2b_records") or body.get("portal_2b")
+    if not body.get("books_source_id") and not body.get("portal_source_id") and (inline_books or inline_portal):
+        if client_id:
+            await check_client_access(await get_database(), ctx, client_id, request=request, email=current_user.email)
+        return P.reconcile_gst_8way(
+            _validated_gst_records(inline_books or []),
+            _validated_gst_records(inline_portal or []),
+            tolerance=tolerance,
+        )
+
+    if not client_id:
+        raise HTTPException(status_code=422, detail="client_id is required")
+    await check_client_access(await get_database(), ctx, client_id, request=request, email=current_user.email)
+
+    db = await get_database()
+    tenant_filter = _tenant_query(ctx, current_user)
+    if not body.get("books_source_id") or not body.get("portal_source_id"):
+        raise HTTPException(status_code=422, detail="books_source_id and portal_source_id are required (or post inline books_records/portal_2b_records)")
+    books_id = parse_object_id(body["books_source_id"], "books source")
+    portal_id = parse_object_id(body["portal_source_id"], "portal source")
+    books_source = await db.gst_source_records.find_one(
+        _merge_filter({"_id": books_id, "client_id": client_id, "source_type": "books"}, tenant_filter)
+    )
+    portal_source = await db.gst_source_records.find_one(
+        _merge_filter({"_id": portal_id, "client_id": client_id, "source_type": "portal_2b"}, tenant_filter)
+    )
+    if not books_source or not portal_source:
+        raise HTTPException(status_code=404, detail="Selected GST source record set not found for this client")
+    await check_client_access(db, ctx, client_id, request=request, email=current_user.email)
+
+    results = P.reconcile_gst_8way(
+        books_source["records"],
+        portal_source["records"],
+        tolerance=tolerance,
+    )
+    run = {
+        "organization_id": ctx.organization_id,
+        "user_id": current_user.id,
+        "client_id": client_id,
+        "client_name": books_source.get("client_name", ""),
+        "books_source_id": books_source["_id"],
+        "books_source_name": books_source.get("source_name", ""),
+        "portal_source_id": portal_source["_id"],
+        "portal_source_name": portal_source.get("source_name", ""),
+        "tolerance": tolerance,
+        "results": results,
+        "created_at": datetime.now(timezone.utc),
+    }
+    inserted = await db.gst_reconciliation_runs.insert_one(run)
+    run["_id"] = inserted.inserted_id
+    await log_event(
+        "GST_RECONCILIATION_COMPLETED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"gst_reconciliation:{inserted.inserted_id}",
+        meta={
+            "client_id": client_id,
+            "books_source_id": str(books_source["_id"]),
+            "portal_source_id": str(portal_source["_id"]),
+            "matched_count": results["matched_count"],
+            "exception_count": results["exception_count"],
+        },
+        request_id=_rid(request),
+    )
+    return doc(run)
+
+
+def _validated_gst_records(records: list, row_offset: int = 1) -> list[dict]:
+    if not isinstance(records, list) or not records:
+        raise HTTPException(status_code=422, detail="Import must contain at least one GST invoice record")
+    if len(records) > MAX_CSV_ROWS:
+        raise HTTPException(status_code=413, detail=f"GST import cannot exceed {MAX_CSV_ROWS} rows")
+
+    normalized: list[dict] = []
+    errors: list[str] = []
+    allowed_fields = {
+        "invoice_number", "vendor_gstin", "gstin", "invoice_date", "total_tax",
+        "taxable_value", "cgst", "sgst", "igst", "cess", "is_blocked_17_5", "category",
+    }
+    for index, record in enumerate(records, start=row_offset):
+        if not isinstance(record, dict):
+            errors.append(f"Row {index}: record must be an object")
+            continue
+        invoice_number = str(record.get("invoice_number") or "").strip()
+        vendor_gstin = str(record.get("vendor_gstin") or record.get("gstin") or "").strip().upper()
+        if not invoice_number or len(invoice_number) > 64:
+            errors.append(f"Row {index}: invoice_number is required and must be at most 64 characters")
+        if not re.fullmatch(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]", vendor_gstin):
+            errors.append(f"Row {index}: vendor_gstin must be a valid 15-character GSTIN")
+
+        item: dict = {"invoice_number": invoice_number, "vendor_gstin": vendor_gstin}
+        amount_fields = ("taxable_value", "cgst", "sgst", "igst", "cess", "total_tax")
+        amounts: dict[str, float] = {}
+        for field in amount_fields:
+            raw = record.get(field)
+            if raw in (None, ""):
+                continue
+            try:
+                amount = float(raw)
+            except (TypeError, ValueError):
+                errors.append(f"Row {index}: {field} must be a number")
+                continue
+            if not math.isfinite(amount) or amount < 0:
+                errors.append(f"Row {index}: {field} must be a finite, non-negative number")
+                continue
+            amounts[field] = round(amount, 2)
+        if "total_tax" not in amounts:
+            tax_components = [amounts.get(field, 0.0) for field in ("cgst", "sgst", "igst", "cess")]
+            if not any(field in amounts for field in ("cgst", "sgst", "igst", "cess")):
+                errors.append(f"Row {index}: total_tax or at least one tax component is required")
+                continue
+            amounts["total_tax"] = round(sum(tax_components), 2)
+        item.update(amounts)
+
+        invoice_date = str(record.get("invoice_date") or "").strip()
+        if invoice_date:
+            item["invoice_date"] = invoice_date
+        category = str(record.get("category") or "").strip().lower()
+        if category:
+            item["category"] = category
+        blocked = record.get("is_blocked_17_5", False)
+        if isinstance(blocked, str):
+            value = blocked.strip().lower()
+            if value not in {"true", "false", "1", "0", "yes", "no"}:
+                errors.append(f"Row {index}: is_blocked_17_5 must be a boolean")
+                continue
+            blocked = value in {"true", "1", "yes"}
+        elif not isinstance(blocked, bool):
+            errors.append(f"Row {index}: is_blocked_17_5 must be a boolean")
+            continue
+        item["is_blocked_17_5"] = bool(blocked)
+        normalized.append({key: value for key, value in item.items() if key in allowed_fields})
+
+    if errors:
+        raise HTTPException(status_code=422, detail={"message": "GST source validation failed", "errors": errors[:25]})
+    return normalized
+
+
+@router.get("/practice/gst/sources")
+async def list_gst_sources(
+    request: Request,
+    client_id: str,
+    source_type: Optional[str] = None,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("gst:desk")),
+):
+    await check_client_access(await get_database(), ctx, client_id, request=request, email=current_user.email)
+    if source_type and source_type not in {"books", "portal_2b"}:
+        raise HTTPException(status_code=422, detail="source_type must be books or portal_2b")
+    db = await get_database()
+    q: dict = {"client_id": client_id}
+    if source_type:
+        q["source_type"] = source_type
+    rows = await db.gst_source_records.find(
+        _merge_filter(q, _tenant_query(ctx, current_user))
+    ).sort("created_at", -1).to_list(None)
+    return [
+        {key: value for key, value in doc(row).items() if key != "records"}
+        | {"record_count": len(row.get("records", []))}
+        for row in rows
+    ]
+
+
+@router.post("/practice/gst/sources/import")
+async def import_gst_source(
+    request: Request,
+    client_id: str = Form(...),
+    source_type: str = Form(...),
+    file: UploadFile = File(...),
+    source_name: Optional[str] = Form(None),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("gst:desk")),
+):
+    if source_type not in {"books", "portal_2b"}:
+        raise HTTPException(status_code=422, detail="source_type must be books or portal_2b")
+    client_id = client_id.strip()
+    if not client_id:
+        raise HTTPException(status_code=422, detail="client_id is required")
+    db = await get_database()
+    await check_client_access(db, ctx, client_id, request=request, email=current_user.email)
+    client = await db.clients.find_one(
+        _merge_filter({"_id": parse_object_id(client_id, "client")}, _tenant_query(ctx, current_user))
+    )
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found")
+
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    check_upload(file.filename, file.content_type, len(content))
+    extension = Path(file.filename or "").suffix.lower()
+    try:
+        decoded = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=422, detail="GST source file must be UTF-8 encoded")
+    if extension == ".json":
+        try:
+            payload = json.loads(decoded)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=422, detail="GST JSON source file is invalid")
+        records = payload.get("records") if isinstance(payload, dict) else payload
+    elif extension == ".csv":
+        reader = csv.DictReader(io.StringIO(decoded))
+        if not reader.fieldnames:
+            raise HTTPException(status_code=422, detail="GST CSV must include a header row")
+        records = []
+        for row_number, row in enumerate(reader, start=1):
+            if row_number > MAX_CSV_ROWS:
+                raise HTTPException(status_code=413, detail=f"GST import cannot exceed {MAX_CSV_ROWS} rows")
+            records.append(row)
+    else:
+        raise HTTPException(status_code=422, detail="GST source files must use .csv or .json")
+    normalized = _validated_gst_records(records)
+
+    label = (source_name or file.filename or "").strip()
+    if len(label) > 180:
+        raise HTTPException(status_code=422, detail="source_name must be at most 180 characters")
+    source = {
+        "organization_id": ctx.organization_id,
+        "user_id": current_user.id,
+        "client_id": client_id,
+        "client_name": client.get("name", ""),
+        "source_type": source_type,
+        "source_name": label or f"{source_type} import",
+        "original_filename": Path(file.filename or "import").name,
+        "source_origin": "user_import",
+        "government_data": False,
+        "records": normalized,
+        "record_count": len(normalized),
+        "created_at": datetime.now(timezone.utc),
+    }
+    inserted = await db.gst_source_records.insert_one(source)
+    source["_id"] = inserted.inserted_id
+    await log_event(
+        "GST_SOURCE_IMPORTED",
+        user_id=current_user.id,
+        organization_id=ctx.organization_id,
+        obj=f"gst_source:{inserted.inserted_id}",
+        meta={"client_id": client_id, "source_type": source_type, "record_count": len(normalized)},
+        request_id=_rid(request),
+    )
+    return {key: value for key, value in doc(source).items() if key != "records"}
+
+
+@router.get("/practice/gst/reconciliation-runs")
+async def list_gst_reconciliation_runs(
+    request: Request,
+    client_id: str,
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(require_permission("gst:desk")),
+):
+    await check_client_access(await get_database(), ctx, client_id, request=request, email=current_user.email)
+    db = await get_database()
+    rows = await db.gst_reconciliation_runs.find(
+        _merge_filter({"client_id": client_id}, _tenant_query(ctx, current_user))
+    ).sort("created_at", -1).to_list(None)
+    return [doc(row) for row in rows]
 
 
 # ---------------------------------------------------------------------------

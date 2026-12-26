@@ -5,6 +5,7 @@ Access Logs, Audit Events, Vault Crypto, and Backup/Restore Round-Trip.
 Runs 100% offline using FastAPI TestClient + mongomock / mongomock_motor.
 """
 import asyncio
+import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -188,6 +189,272 @@ def test_cross_tenant_isolation(offline_env):
     assert client.get(f"/api/documents/{did_a}/download", headers=hdr_b).status_code in (403, 404)
     assert client.get("/api/practice/clients", headers=hdr_b).json() == []
     assert client.get("/api/practice/finance/invoices", headers=hdr_b).json() == []
+
+
+def test_gst_source_import_reconciliation_history_and_tenant_isolation(offline_env):
+    db, client = offline_env
+    _, owner_hdr = _register_and_headers(client, "gst-owner@firm.in", "GST Owner")
+    _, other_hdr = _register_and_headers(client, "gst-other@firm.in", "Other Firm")
+    firm_client = client.post(
+        "/api/practice/clients",
+        json={"name": "GST Client", "pan": "AAACG1234F", "gstin": "27AAPFU0939F1ZV"},
+        headers=owner_hdr,
+    )
+    assert firm_client.status_code == 200, firm_client.text
+    client_id = firm_client.json()["id"]
+
+    invalid = client.post(
+        "/api/practice/gst/sources/import",
+        data={"client_id": client_id, "source_type": "books"},
+        files={"file": ("books.json", b'[{"invoice_number":"INV-1","vendor_gstin":"invalid","total_tax":10}]', "application/json")},
+        headers=owner_hdr,
+    )
+    assert invalid.status_code == 422
+    assert asyncio.run(db.gst_source_records.count_documents({})) == 0
+
+    books_records = [
+        {"invoice_number": "INV-1", "vendor_gstin": "27AAPFU0939F1ZV", "total_tax": 118},
+    ]
+    portal_records = [
+        {"invoice_number": "INV-1", "vendor_gstin": "29AADCB2230M1ZP", "total_tax": 118},
+        {"invoice_number": "INV-2", "vendor_gstin": "29AADCB2230M1ZP", "total_tax": 59},
+    ]
+    books = client.post(
+        "/api/practice/gst/sources/import",
+        data={"client_id": client_id, "source_type": "books"},
+        files={"file": ("purchase.json", json.dumps(books_records), "application/json")},
+        headers=owner_hdr,
+    )
+    portal = client.post(
+        "/api/practice/gst/sources/import",
+        data={"client_id": client_id, "source_type": "portal_2b"},
+        files={"file": ("gstr2b.json", json.dumps(portal_records), "application/json")},
+        headers=owner_hdr,
+    )
+    assert books.status_code == 200, books.text
+    assert portal.status_code == 200, portal.text
+    assert books.json()["source_origin"] == "user_import"
+    assert books.json()["government_data"] is False
+    assert books.json()["record_count"] == 1
+
+    run = client.post(
+        "/api/practice/gst/reconcile-8way",
+        json={
+            "client_id": client_id,
+            "books_source_id": books.json()["id"],
+            "portal_source_id": portal.json()["id"],
+            "tolerance": 1,
+        },
+        headers=owner_hdr,
+    )
+    assert run.status_code == 200, run.text
+    result = run.json()["results"]
+    assert result["matched_count"] == 0
+    assert len(result["gstin_mismatches"]) == 1
+    assert len(result["missing_in_books"]) == 1
+    assert asyncio.run(db.gst_reconciliation_runs.count_documents({"client_id": client_id})) == 1
+
+    history = client.get("/api/practice/gst/reconciliation-runs", params={"client_id": client_id}, headers=owner_hdr)
+    assert history.status_code == 200
+    assert history.json()[0]["id"] == run.json()["id"]
+    assert client.get("/api/practice/gst/sources", params={"client_id": client_id}, headers=other_hdr).status_code in (403, 404)
+
+
+def test_workpaper_evidence_and_maker_checker_review(offline_env):
+    db, client = offline_env
+    _, owner_hdr = _register_and_headers(client, "audit-owner@firm.in", "Audit Owner")
+    _, other_hdr = _register_and_headers(client, "audit-other@firm.in", "Other Firm")
+    firm_client = client.post(
+        "/api/practice/clients",
+        json={"name": "Audit Client", "pan": "AAACA1234F"},
+        headers=owner_hdr,
+    ).json()
+    unassigned_client = client.post(
+        "/api/practice/clients",
+        json={"name": "Different Audit Client", "pan": "AAACB1234F"},
+        headers=owner_hdr,
+    ).json()
+    client_id = firm_client["id"]
+    partner = client.post(
+        "/api/rbac/members",
+        json={
+            "email": "reviewer@audit-firm.in",
+            "name": "Independent Reviewer",
+            "role": "partner",
+            "password": "MemberPass123!",
+            "client_ids": [client_id],
+        },
+        headers=owner_hdr,
+    )
+    assert partner.status_code == 200, partner.text
+    _, partner_hdr = _login_headers(client, "reviewer@audit-firm.in", "MemberPass123!")
+    accountant = client.post(
+        "/api/rbac/members",
+        json={
+            "email": "assigned-accountant@audit-firm.in",
+            "name": "Assigned Accountant",
+            "role": "accountant",
+            "password": "MemberPass123!",
+            "client_ids": [unassigned_client["id"]],
+        },
+        headers=owner_hdr,
+    )
+    assert accountant.status_code == 200, accountant.text
+    _, accountant_hdr = _login_headers(client, "assigned-accountant@audit-firm.in", "MemberPass123!")
+    workpaper = client.post(
+        "/api/practice/workpapers",
+        json={"title": "Bank confirmation", "client_id": client_id},
+        headers=owner_hdr,
+    ).json()
+
+    upload = client.post(
+        f"/api/practice/workpapers/{workpaper['id']}/evidence",
+        files={"file": ("confirmation.pdf", b"%PDF-1.4 evidence", "application/pdf")},
+        headers=owner_hdr,
+    )
+    assert upload.status_code == 200, upload.text
+    evidence = upload.json()
+    assert evidence["file_size"] > 0
+    assert "file_path" not in evidence
+    invalid_upload = client.post(
+        f"/api/practice/workpapers/{workpaper['id']}/evidence",
+        files={"file": ("malware.exe", b"not a pdf", "application/octet-stream")},
+        headers=owner_hdr,
+    )
+    assert invalid_upload.status_code in (413, 422)
+
+    downloaded = client.get(
+        f"/api/practice/workpapers/{workpaper['id']}/evidence/{evidence['id']}",
+        headers=owner_hdr,
+    )
+    assert downloaded.status_code == 200
+    assert downloaded.content.startswith(b"%PDF-")
+    assert client.get(
+        f"/api/practice/workpapers/{workpaper['id']}/evidence/{evidence['id']}",
+        headers=other_hdr,
+    ).status_code in (403, 404)
+    assert client.get(
+        f"/api/practice/workpapers/{workpaper['id']}/evidence/{evidence['id']}",
+        headers=accountant_hdr,
+    ).status_code == 403
+    assert client.patch(f"/api/practice/workpapers/{workpaper['id']}/submit", headers=owner_hdr).status_code == 200
+    assert client.patch(
+        f"/api/practice/workpapers/{workpaper['id']}/review",
+        json={"decision": "APPROVED"},
+        headers=owner_hdr,
+    ).status_code == 403
+    revision = client.patch(
+        f"/api/practice/workpapers/{workpaper['id']}/review",
+        json={"decision": "REVISION_REQUESTED", "notes": "Attach bank statement page"},
+        headers=partner_hdr,
+    )
+    assert revision.status_code == 200, revision.text
+    assert revision.json()["sign_off_status"] == "REVISION_REQUESTED"
+    assert client.patch(f"/api/practice/workpapers/{workpaper['id']}/submit", headers=owner_hdr).status_code == 200
+    approval = client.patch(
+        f"/api/practice/workpapers/{workpaper['id']}/review",
+        json={"decision": "APPROVED", "notes": "Evidence reviewed"},
+        headers=partner_hdr,
+    )
+    assert approval.status_code == 200, approval.text
+    saved = client.get("/api/practice/workpapers", params={"client_id": client_id}, headers=owner_hdr).json()[0]
+    assert "file_path" not in saved["evidence"][0]
+    assert saved["sign_off_status"] == "APPROVED"
+    assert [entry["action"] for entry in saved["review_history"]] == [
+        "SUBMITTED", "REVISION_REQUESTED", "SUBMITTED", "APPROVED",
+    ]
+    actions = {event["action"] for event in asyncio.run(db.audit_events.find({}).to_list(None))}
+    assert {"WORKPAPER_EVIDENCE_ATTACHED", "WORKPAPER_SUBMITTED", "REVIEW_REVISION_REQUESTED", "REVIEW_APPROVED"} <= actions
+
+
+def test_scenario_update_delete_are_owner_and_tenant_scoped(offline_env):
+    db, client = offline_env
+    _, owner_hdr = _register_and_headers(client, "scenario-owner@firm.in", "Scenario Owner")
+    _, other_hdr = _register_and_headers(client, "scenario-other@firm.in", "Other Owner")
+    created = client.post(
+        "/api/scenarios",
+        json={"name": "Old regime", "estimated_income": 100000, "is_current": True},
+        headers=owner_hdr,
+    )
+    assert created.status_code == 200, created.text
+    scenario_id = created.json().get("id") or created.json()["_id"]
+
+    updated = client.patch(
+        f"/api/scenarios/{scenario_id}",
+        json={"name": "Updated regime", "estimated_deductions": 15000},
+        headers=owner_hdr,
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "Updated regime"
+    assert updated.json()["estimated_deductions"] == 15000
+    assert client.patch(f"/api/scenarios/{scenario_id}", json={"name": "   "}, headers=owner_hdr).status_code == 422
+    assert client.patch(f"/api/scenarios/{scenario_id}", json={"name": "Stolen"}, headers=other_hdr).status_code == 404
+    assert client.delete(f"/api/scenarios/{scenario_id}", headers=other_hdr).status_code == 404
+    assert client.delete(f"/api/scenarios/{scenario_id}", headers=owner_hdr).status_code == 200
+    assert client.get("/api/scenarios", headers=owner_hdr).json() == []
+
+
+def test_gst_reconcile_inline_contract_backward_compatible(offline_env):
+    """Pre-source-import callers post inline records; that contract must keep
+    working (validated, unpersisted) alongside the persisted-source flow."""
+    db, client = offline_env
+    _, owner_hdr = _register_and_headers(client, "gst-inline@firm.in", "GST Inline Owner")
+    run = client.post(
+        "/api/practice/gst/reconcile-8way",
+        json={
+            "books_records": [{"invoice_number": "INV-1", "vendor_gstin": "27AAPFU0939F1ZV", "total_tax": 118}],
+            "portal_2b_records": [{"invoice_number": "INV-1", "vendor_gstin": "27AAPFU0939F1ZV", "total_tax": 118}],
+        },
+        headers=owner_hdr,
+    )
+    assert run.status_code == 200, run.text
+    assert run.json()["matched_count"] == 1
+    # Inline mode persists nothing.
+    assert asyncio.run(db.gst_reconciliation_runs.count_documents({})) == 0
+    # Invalid inline rows are rejected with the same validation as imports.
+    bad = client.post(
+        "/api/practice/gst/reconcile-8way",
+        json={"books_records": [{"invoice_number": "INV-1", "vendor_gstin": "junk", "total_tax": 1}],
+              "portal_2b_records": []},
+        headers=owner_hdr,
+    )
+    assert bad.status_code == 422
+
+
+def test_workpaper_evidence_download_contained_to_upload_store(offline_env):
+    db, client = offline_env
+    _, owner_hdr = _register_and_headers(client, "wp-contain@firm.in", "WP Contain Owner")
+    firm_client = client.post(
+        "/api/practice/clients",
+        json={"name": "Contain Client", "pan": "AAACG1234F"},
+        headers=owner_hdr,
+    ).json()
+    wp = client.post(
+        "/api/practice/workpapers",
+        json={"title": "Containment check", "client_id": firm_client["id"]},
+        headers=owner_hdr,
+    ).json()
+    upload = client.post(
+        f"/api/practice/workpapers/{wp['id']}/evidence",
+        files={"file": ("evidence.pdf", b"%PDF-1.4 ok", "application/pdf")},
+        headers=owner_hdr,
+    )
+    assert upload.status_code == 200, upload.text
+    evidence_id = upload.json()["id"]
+
+    # Tamper: point the stored path outside the uploads store.
+    from bson import ObjectId as _OID
+
+    asyncio.run(db.workpapers.update_one(
+        {"_id": _OID(wp["id"])},
+        {"$set": {"evidence.0.file_path": str(Path(__file__).resolve())}},
+    ))
+    leaked = client.get(
+        f"/api/practice/workpapers/{wp['id']}/evidence/{evidence_id}",
+        headers=owner_hdr,
+    )
+    assert leaked.status_code == 404
+    assert b"test_rbac_security" not in leaked.content
 
 
 # ---------------------------------------------------------------------------
@@ -505,6 +772,7 @@ def test_sqc1_self_approval_block_and_audit_events(offline_env):
         json={"title": "Cash Verification", "client_id": cid},
         headers=ca_hdr,
     ).json()
+    assert client.patch(f"/api/practice/workpapers/{wp['id']}/submit", headers=ca_hdr).status_code == 200
     assert client.patch(f"/api/practice/workpapers/{wp['id']}/signoff", json={}, headers=ca_hdr).status_code == 403
     assert client.patch(f"/api/practice/workpapers/{wp['id']}/signoff", json={"notes": "OK"}, headers=partner_hdr).status_code == 200
 

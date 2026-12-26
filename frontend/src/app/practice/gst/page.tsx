@@ -29,6 +29,16 @@ const GST_EXPORT_OPTIONS: Array<{ value: StatutoryExportType; label: string }> =
   { value: 'GSTR9C_RECON', label: 'GSTR-9C Reconciliation (Books vs Return)' },
 ];
 
+function apiErrorMessage(error: any, fallback: string) {
+  const detail = error?.response?.data?.detail ?? error?.response?.data?.error;
+  if (typeof detail === 'string') return detail;
+  if (detail && typeof detail.message === 'string') {
+    const validationErrors = Array.isArray(detail.errors) ? detail.errors.join('; ') : '';
+    return validationErrors ? `${detail.message}: ${validationErrors}` : detail.message;
+  }
+  return fallback;
+}
+
 export default function GSTPracticeDeskPage() {
   const [portfolio, setPortfolio] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
@@ -41,6 +51,15 @@ export default function GSTPracticeDeskPage() {
   const [exportType, setExportType] = useState<StatutoryExportType>('GSTR1_JSON');
   const [financialYear, setFinancialYear] = useState('');
   const [taxPeriod, setTaxPeriod] = useState('');
+  const [gstSources, setGstSources] = useState<any[]>([]);
+  const [gstRuns, setGstRuns] = useState<any[]>([]);
+  const [selectedBooksSource, setSelectedBooksSource] = useState('');
+  const [selectedPortalSource, setSelectedPortalSource] = useState('');
+  const [activeGstRun, setActiveGstRun] = useState<any | null>(null);
+  const [gstSourceLoading, setGstSourceLoading] = useState(false);
+  const [gstReconciliationRunning, setGstReconciliationRunning] = useState(false);
+  const [gstSourceError, setGstSourceError] = useState<string | null>(null);
+  const [gstTolerance, setGstTolerance] = useState('1');
   const [invoicesJson, setInvoicesJson] = useState('');
   const [gstinOverride, setGstinOverride] = useState('');
   const [booksTurnover, setBooksTurnover] = useState('');
@@ -106,11 +125,116 @@ export default function GSTPracticeDeskPage() {
     loadDeskData();
   }, [loadDeskData]);
 
+  useEffect(() => {
+    if (!selectedClientId) {
+      setGstSources([]);
+      setGstRuns([]);
+      setActiveGstRun(null);
+      return;
+    }
+    let active = true;
+    setGstSourceLoading(true);
+    setGstSourceError(null);
+    Promise.all([
+      api.listGSTSources(selectedClientId),
+      api.listGSTReconciliationRuns(selectedClientId),
+    ]).then(([sources, runs]) => {
+      if (!active) return;
+      setGstSources(sources || []);
+      setGstRuns(runs || []);
+      setSelectedBooksSource((current) =>
+        (sources || []).some((source: any) => (source.id || source._id) === current)
+          ? current
+          : (sources || []).find((source: any) => source.source_type === 'books')?.id || ''
+      );
+      setSelectedPortalSource((current) =>
+        (sources || []).some((source: any) => (source.id || source._id) === current)
+          ? current
+          : (sources || []).find((source: any) => source.source_type === 'portal_2b')?.id || ''
+      );
+      setActiveGstRun((runs || [])[0] || null);
+    }).catch(() => {
+      if (active) setGstSourceError('Unable to load GST source records and reconciliation history.');
+    }).finally(() => {
+      if (active) setGstSourceLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedClientId]);
+
   const handleClientChange = (cid: string) => {
+    // Re-selecting the already-active client must not clear loaded sources:
+    // the fetch effect keys on selectedClientId and would not re-run.
+    if (cid === selectedClientId) return;
     setSelectedClientId(cid);
+    setSelectedBooksSource('');
+    setSelectedPortalSource('');
+    setGstSources([]);
+    setGstRuns([]);
+    setActiveGstRun(null);
     const found = clients.find((c) => (c.id || c._id) === cid);
     if (found?.gstin) {
       setGstinOverride(found.gstin);
+    }
+  };
+
+  const handleGstSourceImport = async (sourceType: 'books' | 'portal_2b', file?: File) => {
+    if (!file) return;
+    if (!selectedClientId) {
+      toast.error('Select a GST-registered client before importing records.');
+      return;
+    }
+    setGstSourceLoading(true);
+    setGstSourceError(null);
+    try {
+      const source = await api.importGSTSource(selectedClientId, sourceType, file);
+      const [sources, runs] = await Promise.all([
+        api.listGSTSources(selectedClientId),
+        api.listGSTReconciliationRuns(selectedClientId),
+      ]);
+      setGstSources(sources || []);
+      setGstRuns(runs || []);
+      if (sourceType === 'books') setSelectedBooksSource(source.id);
+      else setSelectedPortalSource(source.id);
+      toast.success(`Imported ${source.record_count} ${sourceType === 'books' ? 'books' : 'portal'} records`);
+    } catch (err: any) {
+      const message = apiErrorMessage(err, 'GST source import failed validation');
+      setGstSourceError(message);
+      toast.error(message);
+    } finally {
+      setGstSourceLoading(false);
+    }
+  };
+
+  const handleRunGstReconciliation = async () => {
+    const tolerance = Number(gstTolerance);
+    if (!selectedClientId || !selectedBooksSource || !selectedPortalSource) {
+      toast.error('Select a client and one books and portal source set.');
+      return;
+    }
+    if (!Number.isFinite(tolerance) || tolerance < 0) {
+      toast.error('Enter a valid non-negative tax tolerance.');
+      return;
+    }
+    setGstReconciliationRunning(true);
+    setGstSourceError(null);
+    try {
+      const run = await api.run8WayGSTRecon({
+        client_id: selectedClientId,
+        books_source_id: selectedBooksSource,
+        portal_source_id: selectedPortalSource,
+        tolerance,
+      });
+      setActiveGstRun(run);
+      setGstRuns((current) => [run, ...current.filter((item) => item.id !== run.id)]);
+      toast.success('GST reconciliation completed and saved');
+    } catch (err: any) {
+      const message = apiErrorMessage(err, 'GST reconciliation failed');
+      setGstSourceError(message);
+      toast.error(message);
+    } finally {
+      setGstReconciliationRunning(false);
     }
   };
 
@@ -295,12 +419,169 @@ export default function GSTPracticeDeskPage() {
           </Card>
         )}
 
-        <Card className="border border-slate-200 bg-slate-50">
-          <CardContent className="p-4">
-            <p className="text-sm font-semibold text-slate-800">GSTR-2B reconciliation is not available in this desk yet.</p>
-            <p className="mt-1 text-xs text-slate-600">
-              This workspace does not yet connect imported books and GSTR-2B source records. No sample reconciliation results or vendor reminders are shown.
+        <Card className="border border-slate-200 shadow-sm">
+          <CardHeader className="border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+            <CardTitle className="text-sm font-bold text-slate-900 uppercase tracking-wide">GST Source Reconciliation</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-5 p-5">
+            <p className="rounded border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
+              Import client-provided purchase register and GSTR-2B files. TaxShield compares these user-provided records; it does not connect to or fetch data from GSTN.
             </p>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              <label className="text-xs font-semibold text-slate-700">
+                GST-registered client
+                <select
+                  value={selectedClientId}
+                  onChange={(event) => handleClientChange(event.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2"
+                >
+                  <option value="">Select client</option>
+                  {clients.map((client: any) => (
+                    <option key={client.id || client._id} value={client.id || client._id}>{client.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                Import purchase register (CSV or JSON)
+                <input
+                  type="file"
+                  accept=".csv,.json,text/csv,application/json"
+                  disabled={!selectedClientId || gstSourceLoading}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    void handleGstSourceImport('books', file);
+                    event.target.value = '';
+                  }}
+                  className="mt-1 block w-full text-xs"
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                Import GSTR-2B extract (CSV or JSON)
+                <input
+                  type="file"
+                  accept=".csv,.json,text/csv,application/json"
+                  disabled={!selectedClientId || gstSourceLoading}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    void handleGstSourceImport('portal_2b', file);
+                    event.target.value = '';
+                  }}
+                  className="mt-1 block w-full text-xs"
+                />
+              </label>
+            </div>
+            {gstSourceError && <p role="alert" className="text-sm text-red-700">{gstSourceError}</p>}
+            {gstSourceLoading ? (
+              <p className="text-sm text-slate-500">Loading GST sources…</p>
+            ) : !clients.length ? (
+              <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                Add a GST-registered client to import and reconcile records.
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Books source
+                    <select value={selectedBooksSource} onChange={(event) => setSelectedBooksSource(event.target.value)} className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2">
+                      <option value="">Select imported books</option>
+                      {gstSources.filter((source) => source.source_type === 'books').map((source) => (
+                        <option key={source.id} value={source.id}>{source.source_name} ({source.record_count} rows)</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-700">
+                    Portal source
+                    <select value={selectedPortalSource} onChange={(event) => setSelectedPortalSource(event.target.value)} className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2">
+                      <option value="">Select imported portal data</option>
+                      {gstSources.filter((source) => source.source_type === 'portal_2b').map((source) => (
+                        <option key={source.id} value={source.id}>{source.source_name} ({source.record_count} rows)</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-700">
+                    Tax tolerance (₹)
+                    <input type="number" min="0" step="0.01" value={gstTolerance} onChange={(event) => setGstTolerance(event.target.value)} className="mt-1 w-full rounded border border-slate-300 px-3 py-2" />
+                  </label>
+                  <div className="flex items-end">
+                    <Button onClick={handleRunGstReconciliation} loading={gstReconciliationRunning} disabled={!selectedBooksSource || !selectedPortalSource} className="w-full">
+                      Reconcile sources
+                    </Button>
+                  </div>
+                </div>
+
+                {activeGstRun && (
+                  <div className="space-y-4 rounded border border-slate-200 p-4">
+                    <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                      <div>
+                        <h3 className="font-semibold text-slate-900">Reconciliation results</h3>
+                        <p className="text-xs text-slate-500">
+                          {activeGstRun.books_source_name} vs {activeGstRun.portal_source_name} · {new Date(activeGstRun.created_at).toLocaleString()}
+                        </p>
+                      </div>
+                      <Badge variant={activeGstRun.results?.exception_count ? 'medium' : 'success'}>
+                        {activeGstRun.results?.exception_count || 0} exceptions
+                      </Badge>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
+                      {[
+                        ['Matched', activeGstRun.results?.matched_count],
+                        ['Missing in books', activeGstRun.results?.missing_in_books?.length],
+                        ['Missing in portal', activeGstRun.results?.missing_in_portal_data?.length],
+                        ['Tax mismatch', activeGstRun.results?.value_mismatches?.length],
+                        ['GSTIN mismatch', activeGstRun.results?.gstin_mismatches?.length],
+                        ['Duplicates', activeGstRun.results?.duplicates?.length],
+                        ['ITC review', activeGstRun.results?.itc_review_required?.length],
+                      ].map(([label, count]) => (
+                        <div key={label} className="rounded bg-slate-50 p-3">
+                          <p className="text-[11px] text-slate-500">{label}</p>
+                          <p className="text-lg font-semibold text-slate-900">{count ?? 0}</p>
+                        </div>
+                      ))}
+                    </div>
+                    {activeGstRun.results?.exception_count === 0 ? (
+                      <p className="text-sm text-emerald-700">All imported records matched within the selected tax tolerance.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {[
+                          ['Missing in books', activeGstRun.results?.missing_in_books || []],
+                          ['Missing in portal', activeGstRun.results?.missing_in_portal_data || []],
+                          ['Tax mismatches', activeGstRun.results?.value_mismatches || []],
+                          ['GSTIN mismatches', activeGstRun.results?.gstin_mismatches || []],
+                          ['Duplicate invoices', activeGstRun.results?.duplicates || []],
+                        ].filter(([, entries]) => (entries as any[]).length > 0).map(([label, entries]) => (
+                          <details key={label} className="rounded border border-slate-200 p-3">
+                            <summary className="cursor-pointer text-sm font-medium text-slate-800">{label as string} ({(entries as any[]).length})</summary>
+                            <ul className="mt-2 space-y-1 text-xs text-slate-600">
+                              {(entries as any[]).slice(0, 20).map((entry, index) => (
+                                <li key={index}>
+                                  {entry.invoice_number || entry.item?.invoice_number || entry.books?.invoice_number || entry.portal?.invoice_number || 'Invoice'}
+                                  {entry.reason ? ` — ${entry.reason}` : ''}
+                                  {Number.isFinite(entry.diff) ? ` — tax difference ₹${entry.diff.toFixed(2)}` : ''}
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {gstRuns.length > 0 && (
+                  <div>
+                    <h3 className="mb-2 text-sm font-semibold text-slate-800">Previous reconciliation runs</h3>
+                    <div className="space-y-2">
+                      {gstRuns.map((run) => (
+                        <button key={run.id} type="button" onClick={() => setActiveGstRun(run)} className="flex w-full flex-col justify-between gap-1 rounded border border-slate-200 px-3 py-2 text-left text-xs hover:bg-slate-50 sm:flex-row">
+                          <span>{run.books_source_name} vs {run.portal_source_name}</span>
+                          <span className="text-slate-500">{new Date(run.created_at).toLocaleString()} · {run.results?.matched_count || 0} matched · {run.results?.exception_count || 0} exceptions</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </CardContent>
         </Card>
 
